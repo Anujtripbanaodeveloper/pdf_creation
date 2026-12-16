@@ -60,14 +60,14 @@
     <section id="startView" class="step" hidden>
       <div class="hero">
         <h1>Make a customer copy</h1>
-        <p class="lead">Choose the supplier's e-ticket. The copy carries your branding; the supplier's name, booking IDs and contact details are left off.</p>
+        <p class="lead">Choose the supplier's e-ticket or hotel voucher. The copy carries your branding; the supplier's name, booking IDs and contact details are left off.</p>
         <label id="drop" class="drop" tabindex="0">
-          <input id="file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.json" hidden>
+          <input id="file" type="file" accept=".pdf,.docx,.png,.jpg,.jpeg,.webp,.json" hidden>
           <span class="drop-icon" aria-hidden="true">
             <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M12 18v-6"/><path d="m9 15 3-3 3 3"/></svg>
           </span>
-          <span class="drop-title">Drop the supplier PDF here</span>
-          <span class="drop-sub">or <u>choose a file</u> · PDF, JPG or PNG</span>
+          <span class="drop-title">Drop the supplier’s ticket or voucher here</span>
+          <span class="drop-sub">or <u>choose a file</u> · PDF, Word (.docx), JPG or PNG</span>
         </label>
         <div id="readError"></div>
         <div class="readers">
@@ -212,7 +212,7 @@
         </section>
         <section>
           <h3>Claude</h3>
-          <p class="hint">Claude reads the files the built-in reader can't: other suppliers' tickets, hotel vouchers, scans and photos.</p>
+          <p class="hint">Claude reads every file the built-in reader can't: any supplier's tickets and hotel vouchers, as PDF, Word file, scan or photo.</p>
           <div id="claudeState"></div>
           <label class="field">API key<input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…"></label>
           <div class="btns">

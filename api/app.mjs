@@ -9,13 +9,14 @@
  */
 import { ROOT } from '../render.mjs';
 import { checkConnection, readWithClaude } from '../app/readers/claude.mjs';
+import { DOCX_MIME, DocxError, docxText } from '../app/readers/docx.mjs';
 import { validateJob, crossCheck } from '../app/readers/check.mjs';
 import { HttpError, json, bytes, sameSite, readJson, readBody, guarded } from '../web/server/http.mjs';
 import { requireUser, optionalUser, copyTokenOk, signIn, sessionCookie, clearCookie, newAccount, hashPassword, checkPassword, passwordProblem, tempPassword, publicUser } from '../web/server/auth.mjs';
 import { getUser, saveUser, deleteUser, listUsers, listCopies, getCopy, deleteCopy, parseCopyKey, USERNAME, StoreConflict } from '../web/server/store.mjs';
 import { status, saveCompany, claudeKey, saveClaudeKey, claudeState } from '../web/server/settings.mjs';
 
-const UPLOAD_TYPES = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' };
+const UPLOAD_TYPES = { pdf: 'application/pdf', docx: DOCX_MIME, png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' };
 const MAX_UPLOAD = 4.4 * 1024 * 1024; // Vercel's limit for a request body is 4.5 MB
 
 const withCookie = (response, cookieValue) => {
@@ -98,15 +99,26 @@ async function readClaude(request) {
   }
   const ext = name.split('.').pop().toLowerCase();
   const mime = UPLOAD_TYPES[ext];
-  if (!mime) throw new HttpError(400, 'Choose a PDF, or a photo of the ticket (JPG or PNG).');
+  if (ext === 'doc') throw new HttpError(400, 'Old Word files (.doc) cannot be read. Open it in Word and save it as .docx or PDF.');
+  if (!mime) throw new HttpError(400, 'Choose a PDF, a Word file (.docx) or a photo (JPG or PNG).');
   const file = await readBody(request, MAX_UPLOAD);
   if (!file.length) throw new HttpError(400, 'The file is empty.');
   if (mime === 'application/pdf' && file.subarray(0, 5).toString('latin1') !== '%PDF-') throw new HttpError(400, 'This file is not a PDF, although its name ends in .pdf.');
+  // A Word file goes to Claude as its text, which also comes back for the page's checks.
+  let text = null;
+  if (mime === DOCX_MIME) {
+    try {
+      text = docxText(file);
+    } catch (e) {
+      if (e instanceof DocxError) throw new HttpError(400, e.message);
+      throw e;
+    }
+  }
   const key = await claudeKey();
   if (!key && !process.env.ANTHROPIC_API_KEY) throw new HttpError(400, 'Claude is not connected. An admin can add the API key in Settings.', { needsClaude: true });
-  const r = await readWithClaude({ bytes: file, mime }, key, ROOT);
+  const r = await readWithClaude({ bytes: file, mime, text }, key, ROOT);
   console.log('[read-claude]', JSON.stringify({ input: r.usage?.input_tokens, output: r.usage?.output_tokens, model: r.model }));
-  return { job: r.job };
+  return { job: r.job, text };
 }
 
 // ---------------------------------------------------------------- history

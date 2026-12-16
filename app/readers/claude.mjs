@@ -1,7 +1,8 @@
 /**
- * Claude reader: sends one supplier document (PDF or photo) to the Claude API and gets back the
- * job, the booking data in this project's job format. The window uses it for files the built-in
- * readers (readers/builtin.py) do not know, once an API key is connected in Settings.
+ * Claude reader: sends one supplier document (PDF, photo, or the text of a Word file) to the
+ * Claude API and gets back the job, the booking data in this project's job format. The window and
+ * the website use it for every file the built-in readers (readers/builtin.py) do not know, once an
+ * API key is connected in Settings.
  *
  * The instructions come from the project's own files, so they stay in step with the renderer:
  * the job format from CLAUDE.md, the fictional demo package as an example, and MASTER_PROMPT.md.
@@ -10,6 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import Anthropic from '@anthropic-ai/sdk';
+import { DOCX_MIME, docxText } from './docx.mjs';
 
 export const MODEL = 'claude-opus-5-5';
 
@@ -19,13 +21,14 @@ let cachedSystem = null;
 
 function systemPrompt(root) {
   if (cachedSystem) return cachedSystem;
-  const claudeMd = fs.readFileSync(path.join(root, 'CLAUDE.md'), 'utf8');
+  // Line endings vary: git on Windows writes CRLF (core.autocrlf), Vercel's checkout has LF.
+  const claudeMd = fs.readFileSync(path.join(root, 'CLAUDE.md'), 'utf8').replace(/\r\n/g, '\n');
   const format = /## Job file format\n([\s\S]*?)(?=\n## |$)/.exec(claudeMd)?.[1].trim();
   if (!format) throw new ReaderError('CLAUDE.md has no "Job file format" section.');
   // The example is fictional on purpose: no real passenger's data goes out with every request.
   const example = JSON.parse(fs.readFileSync(path.join(root, 'samples', 'demo_package.json'), 'utf8'));
   delete example.request;
-  const master = fs.readFileSync(path.join(root, 'MASTER_PROMPT.md'), 'utf8');
+  const master = fs.readFileSync(path.join(root, 'MASTER_PROMPT.md'), 'utf8').replace(/\r\n/g, '\n');
   cachedSystem = [
     "You read one supplier travel document (an airline e-ticket, a hotel voucher, or both) for a travel agency and write its booking data as one JSON object, the job. The agency's software turns the job into a branded customer copy; you do only the reading step.",
     '',
@@ -100,16 +103,25 @@ export async function checkConnection(apiKey) {
   }
 }
 
+/** What the API gets for one file: a PDF as a document, a photo as an image, a Word file as its text. */
+function sourceBlock(raw, mime, text) {
+  if (mime === DOCX_MIME) {
+    const words = text ?? docxText(raw);
+    if (!words.trim()) throw new ReaderError('This Word file has no text (perhaps only pictures). Save it as PDF and try again.');
+    return { type: 'document', source: { type: 'text', media_type: 'text/plain', data: words } };
+  }
+  const data = raw.toString('base64');
+  if (mime === 'application/pdf') return { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } };
+  return { type: 'image', source: { type: 'base64', media_type: mime, data } };
+}
+
 /**
- * Reads one document, given as a file path (the PC) or as bytes (the web). Returns
- * { job, usage, model }. Throws ReaderError with a message for the person using the window when
- * it cannot.
+ * Reads one document, given as a file path (the PC) or as bytes (the web); text: a Word file's
+ * text when it was taken out already. Returns { job, usage, model }. Throws ReaderError with a
+ * message for the person using the window when it cannot.
  */
-export async function readWithClaude({ path: file, bytes, mime }, apiKey, root) {
-  const data = (bytes ?? fs.readFileSync(file)).toString('base64');
-  const source = mime === 'application/pdf'
-    ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } }
-    : { type: 'image', source: { type: 'base64', media_type: mime, data } };
+export async function readWithClaude({ path: file, bytes, mime, text = null }, apiKey, root) {
+  const source = sourceBlock(bytes ?? fs.readFileSync(file), mime, text);
   let message;
   try {
     const stream = client(apiKey).beta.messages.stream({
@@ -128,12 +140,12 @@ export async function readWithClaude({ path: file, bytes, mime }, apiKey, root) 
   }
   if (message.stop_reason === 'refusal') throw new ReaderError('Claude declined to read this file.');
   if (message.stop_reason === 'max_tokens') throw new ReaderError('The reading was cut off because it was too long. Try a shorter document.');
-  const text = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
-  const start = text.indexOf('{');
-  const end = text.lastIndexOf('}');
+  const reply = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  const start = reply.indexOf('{');
+  const end = reply.lastIndexOf('}');
   let job;
   try {
-    job = JSON.parse(text.slice(start, end + 1));
+    job = JSON.parse(reply.slice(start, end + 1));
   } catch {
     throw new ReaderError('Claude did not return booking data in the expected form. Try again.');
   }

@@ -137,7 +137,12 @@ Customer Copy" runs `app/start.vbs`, which runs `node app/server.mjs --open`
       `read(path, logos_dir, inline_logos)`, and add it to `READERS` in builtin.py. Check it on
       the sample with `python -I app/readers/builtin.py <file.pdf>`.
   - Any other file goes to `app/readers/claude.mjs` (Claude API, `claude-opus-5-5`, server-side
-    fallback on). It needs credentials: a key saved in Settings, `ANTHROPIC_API_KEY`, or an
+    fallback on): any supplier's PDF, scan or photo, and Word files (.docx). The user wants
+    "any kind of pdf or doc" read (16 Dec 2026), and only Claude can do that. A .docx goes as its
+    text (`app/readers/docx.mjs`, Node's zlib, no packages), which the checks also compare the
+    booking with. Old .doc files are refused with "save it as .docx or PDF".
+    `claude.mjs` takes the job format from CLAUDE.md after turning CRLF into LF: git on this PC
+    (core.autocrlf) writes CRLF, and without that the reader fails with "no Job file format section". It needs credentials: a key saved in Settings, `ANTHROPIC_API_KEY`, or an
     `ant auth login` sign-in. Without them the window says to connect Claude or to send the file to
     Claude Code.
   - The Claude reader's instructions are built from this file's "Job file format" section,

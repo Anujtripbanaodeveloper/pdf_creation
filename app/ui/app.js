@@ -308,8 +308,8 @@ function renderStatus() {
   const connect = isAdmin() ? h`<button class="linkish" type="button" data-open-settings>Connect in Settings</button>` : 'An admin can connect it in Settings.';
   let reader;
   if (c.connected && state.keyWorks === false) reader = h`<span class="dot" aria-hidden="true"></span><div><b>Claude · key not working</b><span>The last check failed. ${isAdmin() ? h`<button class="linkish" type="button" data-open-settings>Check it in Settings</button>` : 'Tell an admin.'}</span></div>`;
-  else if (c.connected) reader = h`<span class="dot on" aria-hidden="true"></span><div><b>Claude · connected</b><span>Other suppliers, hotel vouchers, scans and photos. About ₹10–25 a file.</span></div>`;
-  else reader = h`<span class="dot" aria-hidden="true"></span><div><b>Claude · not connected</b><span>Other suppliers, scans and photos. ${connect}</span></div>`;
+  else if (c.connected) reader = h`<span class="dot on" aria-hidden="true"></span><div><b>Claude · connected</b><span>Any other PDF, Word file, scan or photo: tickets and hotel vouchers from any supplier. About ₹10–25 a file.</span></div>`;
+  else reader = h`<span class="dot" aria-hidden="true"></span><div><b>Claude · not connected</b><span>Reads any other PDF, Word file, scan or photo. ${connect}</span></div>`;
   put($('#claudeReader'), reader);
   if (!$('input[name="logo"]')) renderLogos();
 }
@@ -663,7 +663,7 @@ async function copyText(e) {
 
 // ---------------------------------------------------------------- step 1: reading the file
 
-const UPLOAD_EXT = ['pdf', 'png', 'jpg', 'jpeg', 'webp'];
+const UPLOAD_EXT = ['pdf', 'docx', 'png', 'jpg', 'jpeg', 'webp'];
 
 async function readFile(file) {
   if (!file) return;
@@ -675,12 +675,15 @@ async function readFile(file) {
     return;
   }
   if (!UPLOAD_EXT.includes(ext)) {
-    put($('#readError'), alertBox('bad', 'Choose a PDF, a photo of the ticket (JPG or PNG), or a job file (.json).'));
+    put($('#readError'), alertBox('bad', ext === 'doc'
+      ? 'Old Word files (.doc) cannot be read. Open it in Word and save it as .docx or PDF.'
+      : 'Choose a PDF, a Word file (.docx), a photo of the ticket (JPG or PNG), or a job file (.json).'));
+    $('#file').value = '';
     return;
   }
   const claude = state.status?.claude.connected;
   if (ext === 'pdf') busy(`Reading ${file.name}…`, claude && !WEB ? 'Claude is reading the file. This usually takes under a minute.' : null);
-  else busy('Claude is reading the photo. This usually takes under a minute.');
+  else busy(`Claude is reading the ${ext === 'docx' ? 'Word file' : 'photo'}. This usually takes under a minute.`);
   try {
     const data = WEB
       ? await readOnline(file, ext)
@@ -709,15 +712,19 @@ async function readOnline(file, ext) {
     text = r.text ?? '';
     if (r.builtin?.ok) result = { reader: 'built-in', layout: r.builtin.layout ?? null, job: r.builtin.job, unused: r.builtin.unused ?? [] };
     else builtinReason = r.builtin?.reason ?? null;
+  } else if (ext === 'docx') {
+    if (file.size > WEB_MAX_UPLOAD) throw new AppError('This Word file is larger than the website can take (4 MB). Save it as PDF, or use the Customer Copy window on the PC.');
   } else if (file.size > WEB_MAX_UPLOAD) upload = await shrinkImage(file);
   if (!result) {
     if (!state.status.claude.connected) {
-      const why = builtinReason ? `The built-in reader cannot read this file: ${builtinReason}` : 'Photos and scans can only be read by Claude.';
-      throw new AppError(`${why} ${isAdmin() ? 'Connect Claude in Settings to read it' : 'An admin can connect Claude in Settings to read it'}, or send the file to Claude Code.`, { needsClaude: true });
+      const why = builtinReason ?? 'Photos, scans and Word files are read by Claude.';
+      const how = isAdmin() ? 'add the API key in Settings' : 'ask an admin to add the Claude API key (Admin → Settings)';
+      throw new AppError(`${why} Any PDF, Word file or photo can be read once Claude is connected: ${how}.`, { needsClaude: true });
     }
-    busy(`Claude is reading the ${ext === 'pdf' ? 'file' : 'photo'}. This usually takes under a minute.`);
+    busy(`Claude is reading the ${{ pdf: 'file', docx: 'Word file' }[ext] ?? 'photo'}. This usually takes under a minute.`);
     const r = await api('/api/read-claude', null, { raw: upload, headers: { 'X-Filename': encodeURIComponent(upload.name), 'Content-Type': 'application/octet-stream' } });
     result = { reader: 'claude', job: r.job, unused: [] };
+    if (r.text) text = r.text; // a Word file's text, for the checks
   }
   if (notTicket(result.job)) throw otherError(result.job);
   const ck = await api('/api/check', { job: result.job, text });

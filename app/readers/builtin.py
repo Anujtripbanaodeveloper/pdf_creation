@@ -69,7 +69,7 @@ def read_any(path, logos_dir=None, inline_logos=False, text=None):
             for k in [k for k in p if k.startswith("_")]:
                 p.pop(k)
         return {"ok": True, "layout": r.NAME, "job": job, "unused": unused}
-    return {"ok": False, "reason": f"The built-in readers know {KNOWN}; this file is none of them."}
+    return {"ok": False, "reason": f"The free built-in reader knows only {KNOWN}, and this file is none of them."}
 
 
 def main():

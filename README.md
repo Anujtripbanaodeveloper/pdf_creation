@@ -22,8 +22,8 @@ There are three ways to use it:
    - Emirates "Ticket & receipt";
    - Air India Express itineraries.
 
-   Anything else (other layouts, scans, photos) is read by Claude, once an API key is connected
-   in Settings.
+   Anything else is read by Claude, once an API key is connected in Settings: any supplier's
+   PDF, scan or photo, and Word files (.docx). Old .doc files must be saved as .docx or PDF first.
 2. **Check and edit.** Every code and name is compared with the PDF's own text. Edited fields are
    marked and can be undone.
 3. **Make.** `render.mjs` builds the copy and prints it with Edge or Chrome. It then checks the PDF:

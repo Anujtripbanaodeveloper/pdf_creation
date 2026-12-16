@@ -23,6 +23,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { renderJob, companyStatus, JobError, ROOT, findPython, findBrowser } from '../render.mjs';
 import { readWithClaude, checkConnection, credentialSource, ReaderError, MODEL } from './readers/claude.mjs';
+import { DOCX_MIME, DocxError, docxText } from './readers/docx.mjs';
 import { validateJob, crossCheck } from './readers/check.mjs';
 import { buildRequest, OptionsError } from './options.mjs';
 
@@ -51,7 +52,7 @@ const MIME = {
   '.ico': 'image/x-icon',
   '.pdf': 'application/pdf',
 };
-const UPLOAD_TYPES = { '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
+const UPLOAD_TYPES = { '.pdf': 'application/pdf', '.docx': DOCX_MIME, '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
 
 fs.mkdirSync(DATA, { recursive: true });
 const log = (...parts) => {
@@ -130,9 +131,11 @@ function saveKey(body) {
 function saveUpload(name, bytes) {
   const ext = path.extname(name).toLowerCase();
   const mime = UPLOAD_TYPES[ext];
-  if (!mime) throw new UserError('Choose a PDF, or a photo of the ticket (JPG or PNG).');
+  if (ext === '.doc') throw new UserError('Old Word files (.doc) cannot be read. Open it in Word and save it as .docx or PDF.');
+  if (!mime) throw new UserError('Choose a PDF, a Word file (.docx) or a photo (JPG or PNG).');
   if (!bytes.length) throw new UserError('The file is empty.');
   if (mime === 'application/pdf' && bytes.subarray(0, 5).toString('latin1') !== '%PDF-') throw new UserError('This file is not a PDF, although its name ends in .pdf.');
+  if (mime === DOCX_MIME && bytes.subarray(0, 2).toString('latin1') !== 'PK') throw new UserError('This is not a Word (.docx) file. Old .doc files: save them as .docx or PDF.');
   const d = new Date();
   const two = (n) => String(n).padStart(2, '0');
   const stamp = `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
@@ -159,6 +162,19 @@ function python(script, args) {
   }
 }
 
+/** A Word file's text, once: Claude reads it, and the checks compare the booking with it. */
+function wordText(doc) {
+  if (doc.words === undefined) {
+    try {
+      doc.words = docxText(fs.readFileSync(doc.path));
+    } catch (e) {
+      if (e instanceof DocxError) throw new UserError(e.message);
+      throw e;
+    }
+  }
+  return doc.words;
+}
+
 async function read(doc, { useClaude = false } = {}) {
   let result = null;
   let builtinReason = null;
@@ -170,10 +186,10 @@ async function read(doc, { useClaude = false } = {}) {
   if (!result) {
     const key = settings().apiKey;
     if (!credentialSource(key)) {
-      const why = builtinReason ? `The built-in reader cannot read this file: ${builtinReason}` : 'Photos and scans can only be read by Claude.';
-      throw new UserError(`${why} Connect Claude in Settings to read it, or send the file to Claude Code.`, { needsClaude: true });
+      const why = builtinReason ?? 'Photos, scans and Word files are read by Claude.';
+      throw new UserError(`${why} Any PDF, Word file or photo can be read once Claude is connected: add the API key in Settings.`, { needsClaude: true });
     }
-    const r = await readWithClaude(doc, key, ROOT);
+    const r = await readWithClaude({ ...doc, text: doc.mime === DOCX_MIME ? wordText(doc) : null }, key, ROOT);
     log('claude read', JSON.stringify(r.usage ?? {}));
     result = { reader: 'claude', job: r.job, unused: [] };
   }
@@ -181,7 +197,7 @@ async function read(doc, { useClaude = false } = {}) {
   if (String(job.type ?? '').toUpperCase() === 'OTHER') {
     throw new UserError(`This does not look like a flight ticket or a hotel voucher (${job._report?.detected_type ?? 'unknown document'}).`);
   }
-  const text = doc.mime === 'application/pdf' ? python('pdftext.py', [doc.path]).text : '';
+  const text = doc.mime === 'application/pdf' ? python('pdftext.py', [doc.path]).text : doc.mime === DOCX_MIME ? wordText(doc) : '';
   doc.job = job;
   doc.text = text;
   return {
