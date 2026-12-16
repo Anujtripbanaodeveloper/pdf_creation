@@ -20,12 +20,15 @@ There are three ways to use it:
    - MakeMyTrip e-tickets;
    - the agency portal's "Flight Ticket";
    - Emirates "Ticket & receipt";
-   - Air India Express itineraries.
+   - Air India Express itineraries;
+   - Cleartrip and TripBanao hotel vouchers.
 
-   Anything else is read by Claude, once an API key is connected in Settings: any supplier's
-   PDF, scan or photo, and Word files (.docx). Old .doc files must be saved as .docx or PDF first.
-2. **Check and edit.** Every code and name is compared with the PDF's own text. Edited fields are
-   marked and can be undone.
+   Any other PDF, Word file (.docx) or photo opens beside an empty booking form: choose flight,
+   hotel or both, and type the booking in while the file shows on the right. If a Claude API key
+   is connected in Settings, Claude reads those files instead. Old .doc files must be saved as
+   .docx or PDF first.
+2. **Check and edit.** Every code and name is compared with the file's own text. Edited fields are
+   marked and can be undone. A switch shows the supplier file or the copy.
 3. **Make.** `render.mjs` builds the copy and prints it with Edge or Chrome. It then checks the PDF:
    - no supplier term appears in it;
    - every code is printed word for word;

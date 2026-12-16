@@ -2,8 +2,9 @@
  * The web version's API, except making the PDF (api/render.mjs) and reading a PDF's text
  * (api/pdf.py). vercel.json sends /api/<route> here as /api/app?route=<route>.
  *
- * Making a copy needs no sign-in (the user's choice, 16 Dec 2026): status, reading with Claude and
- * the checks are open to everyone, and the copy a browser just made opens with its token. The
+ * Making a copy needs no sign-in (the user's choice, 16 Dec 2026): status, reading with Claude, a
+ * Word file's text (docx) and the checks are open to everyone, and the copy a browser just made
+ * opens with its token. The
  * History, accounts and Settings need a signed-in person (web/server/auth.mjs), changes an admin.
  * Nothing here logs booking data.
  */
@@ -89,6 +90,18 @@ async function changePassword(user, body) {
 }
 
 // ---------------------------------------------------------------- reading with Claude
+
+/** A Word file's text (free, no Claude): shown beside the form and compared with the booking. */
+async function wordFileText(request) {
+  const file = await readBody(request, MAX_UPLOAD);
+  if (!file.length) throw new HttpError(400, 'The file is empty.');
+  try {
+    return { text: docxText(file) };
+  } catch (e) {
+    if (e instanceof DocxError) throw new HttpError(400, e.message);
+    throw e;
+  }
+}
 
 async function readClaude(request) {
   let name = 'file.pdf';
@@ -180,6 +193,7 @@ async function route(request) {
     return withCookie(json(await status(user)), renew);
   }
   if (name === 'read-claude' && method === 'POST') return json(await readClaude(request));
+  if (name === 'docx' && method === 'POST') return json(await wordFileText(request));
   if (name === 'check' && method === 'POST') {
     // The supplier text comes from the page, which got it from api/pdf.py: a help for the
     // person checking, not a security check.

@@ -23,7 +23,7 @@
   },
   "rewrites": [
     {
-      "source": "/api/:route(login|logout|status|password|users|account|company|key|key-check|read-claude|check|history|copy|copy-delete)",
+      "source": "/api/:route(login|logout|status|password|users|account|company|key|key-check|read-claude|docx|check|history|copy|copy-delete)",
       "destination": "/api/app?route=:route"
     }
   ],
@@ -58,7 +58,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; frame-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+          "value": "default-src 'self'; img-src 'self' blob:; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         },
         {
           "key": "X-Frame-Options",
@@ -75,7 +75,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; frame-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+          "value": "default-src 'self'; img-src 'self' blob:; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         },
         {
           "key": "X-Frame-Options",

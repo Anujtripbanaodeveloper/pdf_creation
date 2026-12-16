@@ -104,7 +104,18 @@ Customer Copy" runs `app/start.vbs`, which runs `node app/server.mjs --open`
      - the booking as a form. Every value of the job can be edited there, and passengers, flights,
        journeys, hotels, rooms, guests and pay-at-hotel lines can be added or removed.
 
-     The right side shows the copy.
+     The right side shows the supplier file until a copy is made, then the copy. A switch
+     (Supplier file | Customer copy) flips between them. The file is shown from the browser's
+     own memory (a `blob:` URL, allowed in both CSPs): a PDF in the browser's viewer, a photo, or a
+     Word file's text. Job files and copies from the History have no file to show.
+  2a. **A file no reader knows** (user, 16 Dec 2026: the Claude API is "not a good option" for
+     now). While Claude is not connected, it opens with an empty booking (`blankJob()` in
+     `readers/check.mjs`, and the same in app.js for the website). The person picks what it is
+     (Flight ticket, Hotel voucher, Flight + hotel) and types it in, looking at the file on the
+     right. Fields are not marked as edited, but every code and name typed is still looked for in
+     the file's text (a PDF's or a Word file's; a photo has none, which the checks say). The
+     REPORT names it "Typed in by hand". The Claude reader stays in the code: with a key, it reads
+     such files instead.
   3. Field marking. Edited fields turn amber, with Undo on each field and "Undo all". The booking
      is checked again about half a second after typing stops (`/api/check`). A field turns red if
      it is needed or its value is not in the supplier's PDF. Nights get a note when they don't
@@ -118,7 +129,7 @@ Customer Copy" runs `app/start.vbs`, which runs `node app/server.mjs --open`
 - Readers:
   - The built-in readers are free and run on the PC (and in `api/pdf.py` on the website).
     `app/readers/builtin.py` tries them in turn; each knows one layout and refuses anything
-    unexpected, so the file then goes to Claude. Each was written from one real sample (user,
+    unexpected, so the file then opens to be typed in (or goes to Claude, when it is connected). Each was written from one real sample (user,
     16 Dec 2026: "train on it"):
     - `mmt.py`: MakeMyTrip e-ticket (the reference: one way, one passenger).
     - `flightticket.py`: the agency portal's "Flight Ticket (One Way)" (tripbox; a one-way
@@ -131,7 +142,21 @@ Customer Copy" runs `app/start.vbs`, which runs `node app/server.mjs --open`
     - `aix.py`: Air India Express itinerary. The first names come from
       "Dear …,". "Selected Fare" is a picture, so the fare brand is left for the user. The
       booker's phone and email go to `_firewall`.
-    - `common.py` holds the shared helpers. Airline logos are saved to `assets/airlines/<code>.png`
+    - `cleartrip_hotel.py`: Cleartrip hotel voucher. Its voucher number (CT_…) and Trip ID are
+      Cleartrip's booking IDs, so they go to `_firewall` and the copy has no confirmation number
+      (the window says to type the hotel's own). The stay has no year: it is taken from "Issued
+      on". The voucher shows no status (the window warns). Page 2's rules print word for word,
+      less any point that names Cleartrip or speaks as it ("we", "our"); of Cleartrip's
+      "Cancellation Policy" and "Modifications & Refunds" only the no-show rule is kept, and the
+      room's "Specific Rules" are its cancellation policy. The address's "Compare prices…" tail
+      (a link on Cleartrip's page) is left off.
+    - `tripbanao_hotel.py`: TripBanao hotel voucher (a cleaner layout of the same Cleartrip
+      booking). Booking reference and Trip ID go to `_firewall`, and so does the name TripBanao
+      (it brands the voucher, not BookNtravel's copy; it is not in config/firewall.json, which is
+      for suppliers). Its "Cancellation, changes and refunds" section is TripBanao's own process
+      and is left off; the room's CANCELLATION TERMS print.
+    - `common.py` holds the shared helpers, including the hotel ones (`hotel()`, `clock24()`,
+      `meal_code()` for EP/CP/MAP/AP, `sort_rules()` into ID and other rules, `supplier_voice()`). Airline logos are saved to `assets/airlines/<code>.png`
       on the PC, and sent inline on the website.
     - To add a layout, write a module with `NAME`, `detect(text)` and
       `read(path, logos_dir, inline_logos)`, and add it to `READERS` in builtin.py. Check it on
@@ -210,7 +235,8 @@ working on its own; nothing on the PC uses the website.
   A new or reset account gets a temporary password and must choose its own at first sign-in.
   `web/admin.mjs` is for the first admin or a locked-out one. The owner account is `admin`.
 - **Security.** Every API call needs the `X-Requested-With: bnt` header, and cross-site requests
-  are refused. Open without a sign-in: `status`, `pdf`, `read-claude`, `check` and `render`. A copy
+  are refused. Open without a sign-in: `status`, `pdf`, `read-claude`, `docx` (a Word file's text,
+  free, for a file typed in by hand), `check` and `render`. A copy
   just made comes with a token (`copyToken()` in auth.mjs, HMAC, 24 hours). With it, that browser
   opens the PDF (not the booking data), replaces the copy ("Update the copy") or deletes it.
   Everything else needs the session cookie. Because Claude reading is open, anyone with the link
@@ -308,10 +334,19 @@ PACKAGE), `hotels` (HOTEL and PACKAGE), `source_price` (SOURCE only), `_report`,
 - The website runs on Vercel's free Hobby plan, which is for non-commercial use only; business use
   needs Pro. Its Blob store allows 1 GB and 2,000 uploads, copies and lists a month, and access
   stops at the limit. The user was told on 15 Dec 2026, and the plan is their decision.
-- Each built-in reader knows only its one sample: one way, one passenger, and no hotels. Ask for
-  return, multi-passenger and hotel samples of each supplier to extend them.
+- Each built-in reader knows only its one sample: the flight readers one way and one passenger,
+  the hotel readers one room and one guest. Ask for return, multi-passenger and multi-room
+  samples of each supplier to extend them.
+- TripBanao: is it the user's own sister brand or a supplier? The reader keeps its name off
+  BookNtravel copies through the job's `_firewall` only. If it is a supplier, add it to
+  `config/firewall.json` → `supplier_names`.
 
 ## Notes for editing render.mjs
+
+- Since Edge 159 (installed 14 Dec 2026), Edge on Windows starts a second copy of itself and the
+  first one exits at once (code 0). `--edge-skip-compat-layer-relaunch` stops that: without it,
+  render.mjs fails with "The browser exited early (code 0)" and a headless Edge is left running.
+  Any script that drives Edge over DevTools needs the flag too.
 
 - Chromium draws the header and footer templates 5.3 mm from the page edge, so their padding is
   `15 − 5.3` mm (`TEMPLATE_PAD`). The page margins are measured from the rendered header and footer.

@@ -5,7 +5,7 @@
 Prints {"ok": true, "layout": "...", "job": {...}, "unused": [...]} or {"ok": false, "reason": "..."}.
 
 Each reader knows one layout from real samples and refuses anything unexpected, so a file it does not
-know goes to the Claude reader instead. To add a layout: write a module with NAME, detect(text) and
+know is typed in by hand instead (or read by Claude, when it is connected). To add a layout: write a module with NAME, detect(text) and
 read(path, logos_dir, inline_logos) -> (job, unused), and add it to READERS.
 """
 
@@ -18,9 +18,11 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I leaves the script's folder off sys.path
 
 import aix  # noqa: E402
+import cleartrip_hotel  # noqa: E402
 import emirates  # noqa: E402
 import flightticket  # noqa: E402
 import mmt  # noqa: E402
+import tripbanao_hotel  # noqa: E402
 from mmt import Refuse  # noqa: E402
 
 logging.getLogger("pdfminer").setLevel(logging.ERROR)
@@ -32,8 +34,11 @@ class _MMT:
     read = staticmethod(mmt.read)
 
 
-READERS = [_MMT, flightticket, emirates, aix]
-KNOWN = "MakeMyTrip e-tickets, the agency portal's \"Flight Ticket\", Emirates \"Ticket & receipt\" and Air India Express itineraries"
+READERS = [_MMT, flightticket, emirates, aix, cleartrip_hotel, tripbanao_hotel]
+KNOWN = (
+    "MakeMyTrip e-tickets, the agency portal's \"Flight Ticket\", Emirates \"Ticket & receipt\", Air India Express "
+    "itineraries, and Cleartrip and TripBanao hotel vouchers"
+)
 
 
 def pdf_text(path):

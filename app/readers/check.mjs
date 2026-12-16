@@ -7,6 +7,20 @@ const blank = (v) => v === undefined || v === null || (typeof v === 'string' && 
 const list = (v) => (blank(v) ? [] : (Array.isArray(v) ? v : [v]).filter((x) => !blank(x)));
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/;
 
+/**
+ * The booking of a file no reader knows, while Claude is not connected: empty, for the person to
+ * type in beside the file. app/ui/app.js makes the same one on the website.
+ */
+export function blankJob() {
+  return {
+    type: null,
+    booking_date: null,
+    issued: null,
+    _report: { detected_type: 'Typed in by hand from the supplier file (no reader knows its layout)', removed: [], ocr_doubts: [], notes: [] },
+    _firewall: [],
+  };
+}
+
 /** Problems that would stop the copy or make it wrong; an empty list means it can be built. */
 export function validateJob(job) {
   if (!job || typeof job !== 'object' || Array.isArray(job)) return ['The reader returned no booking data.'];

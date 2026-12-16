@@ -73,7 +73,7 @@
         <div class="readers">
           <div class="reader">
             <span class="dot on" aria-hidden="true"></span>
-            <div><b>Built-in reader · free</b><span><span class="local-only">PDFs from MakeMyTrip, Emirates, Air India Express and the portal’s Flight Ticket, read on this PC.</span><span class="web-only">PDFs from MakeMyTrip, Emirates, Air India Express and the portal’s Flight Ticket.</span></span></div>
+            <div><b>Built-in reader · free</b><span>Flight PDFs from MakeMyTrip, Emirates, Air India Express and the portal’s Flight Ticket; hotel vouchers from Cleartrip and TripBanao.<span class="local-only"> Read on this PC.</span></span></div>
           </div>
           <div class="reader" id="claudeReader"></div>
         </div>
@@ -97,6 +97,7 @@
       <div class="work">
         <div class="work-left">
           <div id="workChecks"></div>
+          <div id="kindPick"></div>
 
           <section class="card">
             <h3>Copy options</h3>
@@ -145,6 +146,10 @@
         </div>
 
         <div class="work-right">
+          <div id="panelSwitch" class="panel-switch" role="group" aria-label="Show" hidden>
+            <button type="button" data-panel="source">Supplier file</button>
+            <button type="button" data-panel="copy">Customer copy</button>
+          </div>
           <div class="copy-bar">
             <div class="copy-what">
               <h2 id="copyTitle">Customer copy</h2>
@@ -212,7 +217,7 @@
         </section>
         <section>
           <h3>Claude</h3>
-          <p class="hint">Claude reads every file the built-in reader can't: any supplier's tickets and hotel vouchers, as PDF, Word file, scan or photo.</p>
+          <p class="hint">Optional. Without Claude, a file the built-in reader doesn't know opens beside an empty booking form, to type in. With an API key, Claude reads those files instead: any supplier's tickets and hotel vouchers, as PDF, Word file, scan or photo.</p>
           <div id="claudeState"></div>
           <label class="field">API key<input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…"></label>
           <div class="btns">

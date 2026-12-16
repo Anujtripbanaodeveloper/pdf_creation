@@ -171,3 +171,73 @@ def airline_logo(code, pdf_path, im, logos_dir=None, inline=False):
 def compact_duration(text):
     """'10 h 10 m' -> '10h 10m' (spacing only; the numbers are the ticket's)."""
     return re.sub(r"(\d+)\s+([hm])\b", r"\1\2", text).strip() or None
+
+
+# ---------------------------------------------------------------- hotels
+
+def hotel(**values):
+    """A hotel with every field of the job format, unknown ones empty."""
+    h = {
+        "confirmation_no": None, "status": None, "name": None, "stars": None, "address": None, "phone": None,
+        "email": None, "landmark": None, "checkin": {"date": None, "time": None},
+        "checkout": {"date": None, "time": None}, "nights": None, "rooms": [], "inclusions": [],
+        "special_requests": [], "payment": {"mode": None, "pay_at_hotel": []},
+        "policies": {"cancellation": [], "id": [], "other": []},
+    }
+    h.update(values)
+    return h
+
+
+def clock24(text):
+    """'02 PM', '2:00 PM', '10 AM' or '14:00' -> 'HH:MM' (the same time, written in 24 hours); else None."""
+    t = re.sub(r"\.", "", str(text or "")).strip().upper()
+    m = re.fullmatch(r"(\d{1,2})(?::(\d{2}))?\s*([AP])M", t)
+    if m and 1 <= int(m.group(1)) <= 12 and (m.group(2) is None or int(m.group(2)) < 60):
+        return f"{int(m.group(1)) % 12 + (12 if m.group(3) == 'P' else 0):02d}:{m.group(2) or '00'}"
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", t)
+    if m and int(m.group(1)) < 24 and int(m.group(2)) < 60:
+        return f"{int(m.group(1)):02d}:{m.group(2)}"
+    return None
+
+
+# The meal plan's code, only for the usual ways of writing it; the source's own words are always kept.
+MEAL_CODES = [
+    (r"room\s*only|no meals?|without meals?", "EP"),
+    (r"(?:with |free )?breakfast(?: included)?|room with breakfast|bed and breakfast", "CP"),
+    (r"breakfast (?:and|&|\+) (?:lunch|dinner)|half board", "MAP"),
+    (r"all meals(?: included)?|full board|breakfast,? lunch (?:and|&) dinner", "AP"),
+]
+
+
+def meal_code(words):
+    t = re.sub(r"\s+", " ", str(words or "")).strip(" .")
+    return next((code for rx, code in MEAL_CODES if re.fullmatch(rx, t, re.I)), None)
+
+
+def occupancy(text):
+    """'1 adult', '2 adults, 1 child' -> (adults, children); None when the text says something else."""
+    t = str(text or "").strip()
+    m = re.fullmatch(r"(\d+)\s+adults?(?:\s*(?:,|and|&|\+)\s*(\d+)\s+(?:child|children|kids?))?", t, re.I)
+    return (int(m.group(1)), int(m.group(2) or 0)) if m else None
+
+
+ID_RULE = re.compile(r"\b(?:ID|identification|identity|photo|passports?|visas?|couples?|residents?|nationals?|nationality)\b", re.I)
+SUPPLIER_VOICE = re.compile(r"\b(?:[Ww]e|us|[Oo]ur|ours|[Oo]urselves)\b")
+NO_SHOW = re.compile(r"\bno[- ]show\b|\bdon'?t show up\b|\bdo not show up\b|\bfail(?:s|ed)? to (?:show|arrive)\b", re.I)
+
+
+def supplier_voice(text, names):
+    """True when a hotel rule names the supplier or speaks as the supplier (we, us, our)."""
+    if any(re.search(rf"(?<![A-Za-z]){re.escape(n)}(?![A-Za-z])", text, re.I) for n in names):
+        return True
+    return bool(SUPPLIER_VOICE.search(text))
+
+
+def sort_rules(items, policies):
+    """Hotel rules into policies: ID and guest-profile rules under "id", the rest under "other"."""
+    for t in items:
+        policies["id" if ID_RULE.search(t) else "other"].append(t)
+
+
+def clip(text, n=90):
+    return text if len(text) <= n else text[: n - 1].rstrip() + "…"

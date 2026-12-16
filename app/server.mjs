@@ -6,8 +6,9 @@
  *   node app/server.mjs [--open] [--stay]
  *
  * Flow: the supplier file is saved to inbox/ and read, by a built-in reader (free; readers/builtin.py)
- * or, once an API key is connected, by Claude. The person checks the details, picks the logo and
- * the price, and render.mjs builds the customer copy into output/, as the command line does.
+ * or, once an API key is connected, by Claude. Without Claude, a file no reader knows opens with an
+ * empty booking for the person to type in. The person checks the details, picks the logo and the
+ * price, and render.mjs builds the customer copy into output/, as the command line does.
  *
  * Safety: requests are served only when their Host is 127.0.0.1 or localhost on this port (so no
  * website can reach the server through DNS tricks), and every API call must carry the token
@@ -24,7 +25,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { renderJob, companyStatus, JobError, ROOT, findPython, findBrowser } from '../render.mjs';
 import { readWithClaude, checkConnection, credentialSource, ReaderError, MODEL } from './readers/claude.mjs';
 import { DOCX_MIME, DocxError, docxText } from './readers/docx.mjs';
-import { validateJob, crossCheck } from './readers/check.mjs';
+import { blankJob, validateJob, crossCheck } from './readers/check.mjs';
 import { buildRequest, OptionsError } from './options.mjs';
 
 const APP = 'bookntravel-customer-copy';
@@ -185,13 +186,15 @@ async function read(doc, { useClaude = false } = {}) {
   }
   if (!result) {
     const key = settings().apiKey;
-    if (!credentialSource(key)) {
-      const why = builtinReason ?? 'Photos, scans and Word files are read by Claude.';
-      throw new UserError(`${why} Any PDF, Word file or photo can be read once Claude is connected: add the API key in Settings.`, { needsClaude: true });
+    if (!credentialSource(key) && !useClaude) {
+      // No reader knows the file and Claude is not connected: it opens beside an empty booking.
+      result = { reader: 'manual', job: blankJob(), unused: [] };
+    } else {
+      if (!credentialSource(key)) throw new UserError('Claude is not connected: add the API key in Settings.', { needsClaude: true });
+      const r = await readWithClaude({ ...doc, text: doc.mime === DOCX_MIME ? wordText(doc) : null }, key, ROOT);
+      log('claude read', JSON.stringify(r.usage ?? {}));
+      result = { reader: 'claude', job: r.job, unused: [] };
     }
-    const r = await readWithClaude({ ...doc, text: doc.mime === DOCX_MIME ? wordText(doc) : null }, key, ROOT);
-    log('claude read', JSON.stringify(r.usage ?? {}));
-    result = { reader: 'claude', job: r.job, unused: [] };
   }
   const job = result.job;
   if (String(job.type ?? '').toUpperCase() === 'OTHER') {
@@ -207,6 +210,7 @@ async function read(doc, { useClaude = false } = {}) {
     layout: result.layout ?? null,
     builtinReason,
     job,
+    text: doc.mime === DOCX_MIME ? text : undefined, // a Word file is shown as its text
     unused: result.unused,
     problems: validateJob(job),
     check: crossCheck(job, text),
@@ -294,7 +298,7 @@ function page(res) {
   res.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
-    'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; frame-src 'self' blob:; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     'X-Frame-Options': 'DENY',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',

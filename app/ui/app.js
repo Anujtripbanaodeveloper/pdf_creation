@@ -29,6 +29,8 @@ const state = {
   cleanFp: null, // the booking and options when last read or made: leaving asks if they differ
   madeFp: null, // the booking and options of the copy on screen: the copy is out of date if they differ
   result: null, // the copy just made, or opened from the history
+  source: null, // the supplier file, shown beside the form: { kind: pdf | image | text, name, url, text }
+  panel: 'copy', // what the right side shows: the customer copy, or the supplier file ('source')
   keyWorks: null, // the result of the last "Check connection" (null = not checked here)
   view: null,
   users: [],
@@ -74,7 +76,7 @@ const TYPE_TEXT = { AIR_ONEWAY: 'One-way flight', AIR_RETURN: 'Return flight', A
 const PAX_TYPE = { ADT: 'Adult', CHD: 'Child', INF: 'Infant' };
 const READER_TEXT = { claude: 'Claude', 'built-in': 'the built-in reader' };
 // How the booking data of a copy in the history was first obtained.
-const SOURCE_TEXT = { claude: 'read by Claude', 'built-in': 'read by the built-in reader', job: 'opened from a job file', history: 'made again from an earlier copy' };
+const SOURCE_TEXT = { claude: 'read by Claude', 'built-in': 'read by the built-in reader', manual: 'typed in from the supplier file', job: 'opened from a job file', history: 'made again from an earlier copy' };
 
 const blank = (v) => v === null || v === undefined || (typeof v === 'string' && v.trim() === '');
 const list = (v) => (blank(v) ? [] : Array.isArray(v) ? v : [v]).filter((x) => !blank(x));
@@ -305,11 +307,10 @@ function renderStatus() {
       : h`<b>Copies are marked SAMPLE</b> until an admin fills in the company details: ${gaps.join(', ')}.`, settingsButton('Fill in details'))
     : '');
   const c = s.claude;
-  const connect = isAdmin() ? h`<button class="linkish" type="button" data-open-settings>Connect in Settings</button>` : 'An admin can connect it in Settings.';
   let reader;
   if (c.connected && state.keyWorks === false) reader = h`<span class="dot" aria-hidden="true"></span><div><b>Claude · key not working</b><span>The last check failed. ${isAdmin() ? h`<button class="linkish" type="button" data-open-settings>Check it in Settings</button>` : 'Tell an admin.'}</span></div>`;
   else if (c.connected) reader = h`<span class="dot on" aria-hidden="true"></span><div><b>Claude · connected</b><span>Any other PDF, Word file, scan or photo: tickets and hotel vouchers from any supplier. About ₹10–25 a file.</span></div>`;
-  else reader = h`<span class="dot" aria-hidden="true"></span><div><b>Claude · not connected</b><span>Reads any other PDF, Word file, scan or photo. ${connect}</span></div>`;
+  else reader = h`<span class="dot on" aria-hidden="true"></span><div><b>Any other file · free</b><span>Any other PDF, Word file or photo opens beside an empty booking form: type the booking in while you look at it.</span></div>`;
   put($('#claudeReader'), reader);
   if (!$('input[name="logo"]')) renderLogos();
 }
@@ -355,7 +356,7 @@ function renderClaudeState(check = null) {
   let box;
   if (check) box = alertBox(check.ok === true ? 'ok' : check.ok === false ? 'bad' : 'info', check.message);
   else if (c.connected) box = alertBox('info', h`${how} <button class="linkish" type="button" id="checkInline">Check that it works</button>`);
-  else box = alertBox('info', 'Not connected: only the PDFs the built-in reader knows (MakeMyTrip, Emirates, Air India Express and the portal’s Flight Ticket) can be read. Paste an API key below to connect Claude.');
+  else box = alertBox('info', 'Not connected, and not needed: the built-in reader reads the PDFs it knows, and any other file opens beside an empty booking form to type in. With an API key, Claude would read those other files too (paid per file).');
   put($('#claudeState'), box);
   $('#removeKey').hidden = c.source !== 'key';
   $('#checkKey').hidden = !c.connected;
@@ -683,11 +684,13 @@ async function readFile(file) {
   }
   const claude = state.status?.claude.connected;
   if (ext === 'pdf') busy(`Reading ${file.name}…`, claude && !WEB ? 'Claude is reading the file. This usually takes under a minute.' : null);
-  else busy(`Claude is reading the ${ext === 'docx' ? 'Word file' : 'photo'}. This usually takes under a minute.`);
+  else if (claude) busy(`Claude is reading the ${ext === 'docx' ? 'Word file' : 'photo'}. This usually takes under a minute.`);
+  else busy(`Opening ${file.name}…`);
   try {
     const data = WEB
       ? await readOnline(file, ext)
       : await api('/api/read', null, { raw: file, headers: { 'X-Filename': encodeURIComponent(file.name), 'Content-Type': 'application/octet-stream' } });
+    setSource(file, ext, data.text);
     loaded(data);
   } catch (e) {
     if (!e.handled) put($('#readError'), alertBox('bad', e.message, e.needsClaude ? settingsButton('Open Settings') : null));
@@ -715,12 +718,12 @@ async function readOnline(file, ext) {
   } else if (ext === 'docx') {
     if (file.size > WEB_MAX_UPLOAD) throw new AppError('This Word file is larger than the website can take (4 MB). Save it as PDF, or use the Customer Copy window on the PC.');
   } else if (file.size > WEB_MAX_UPLOAD) upload = await shrinkImage(file);
+  if (!result && !state.status.claude.connected) {
+    // No reader knows the file and Claude is not connected: it opens beside an empty booking.
+    if (ext === 'docx') text = (await api('/api/docx', null, { raw: file, headers: { 'Content-Type': 'application/octet-stream' } })).text ?? '';
+    result = { reader: 'manual', job: blankJob(), unused: [] };
+  }
   if (!result) {
-    if (!state.status.claude.connected) {
-      const why = builtinReason ?? 'Photos, scans and Word files are read by Claude.';
-      const how = isAdmin() ? 'add the API key in Settings' : 'ask an admin to add the Claude API key (Admin → Settings)';
-      throw new AppError(`${why} Any PDF, Word file or photo can be read once Claude is connected: ${how}.`, { needsClaude: true });
-    }
     busy(`Claude is reading the ${{ pdf: 'file', docx: 'Word file' }[ext] ?? 'photo'}. This usually takes under a minute.`);
     const r = await api('/api/read-claude', null, { raw: upload, headers: { 'X-Filename': encodeURIComponent(upload.name), 'Content-Type': 'application/octet-stream' } });
     result = { reader: 'claude', job: r.job, unused: [] };
@@ -729,6 +732,28 @@ async function readOnline(file, ext) {
   if (notTicket(result.job)) throw otherError(result.job);
   const ck = await api('/api/check', { job: result.job, text });
   return { id: null, file: file.name, ...result, builtinReason, problems: ck.problems, check: ck.check, text, upload };
+}
+
+/** The booking of a file no reader knows, to type in by hand (the same as blankJob() in readers/check.mjs). */
+function blankJob() {
+  return {
+    type: null,
+    booking_date: null,
+    issued: null,
+    _report: { detected_type: 'Typed in by hand from the supplier file (no reader knows its layout)', removed: [], ocr_doubts: [], notes: [] },
+    _firewall: [],
+  };
+}
+
+/** The supplier file, kept in the browser to show beside the form (never sent anywhere else). */
+function setSource(file, ext, text = '') {
+  dropSource();
+  const kind = ext === 'pdf' ? 'pdf' : ext === 'docx' ? 'text' : 'image';
+  state.source = { kind, name: file.name, url: kind === 'text' ? null : URL.createObjectURL(file), text: text ?? '' };
+}
+function dropSource() {
+  if (state.source?.url) URL.revokeObjectURL(state.source.url);
+  state.source = null;
 }
 
 /** A photo too large to send: made smaller in the browser (at most 3000 px, JPEG). */
@@ -773,6 +798,7 @@ async function openJobFile(file) {
   busy(`Opening ${file.name}…`);
   try {
     const ck = await api('/api/check', { job, text: '' });
+    dropSource();
     loaded({ id: null, file: file.name, reader: 'job', job, unused: [], problems: ck.problems, check: ck.check }, { request: job.request });
   } catch (e) {
     if (!e.handled) put($('#readError'), alertBox('bad', e.message));
@@ -879,6 +905,7 @@ function loaded(data, { keepOptions = false, request = null, result = null } = {
   state.job = cloneTracked(state.orig);
   state.removed = 0;
   state.result = result;
+  state.panel = !result && state.source ? 'source' : 'copy';
   if (!keepOptions) resetOptions();
   updateSourceOption();
   if (request) prefillOptions(request);
@@ -917,11 +944,13 @@ function resetWork() {
   clearTimeout(checkTimer);
   checkTimer = null;
   checkSeq += 1;
-  Object.assign(state, { doc: null, job: null, orig: null, result: null, removed: 0, changes: 0, cleanFp: null, madeFp: null });
+  Object.assign(state, { doc: null, job: null, orig: null, result: null, removed: 0, changes: 0, cleanFp: null, madeFp: null, panel: 'copy' });
+  dropSource();
   state.openNext.clear();
   put($('#readError'), '');
   put($('#pages'), '');
   put($('#editForm'), '');
+  put($('#kindPick'), '');
 }
 
 function startNew() {
@@ -934,9 +963,10 @@ function renderWork({ fresh = false } = {}) {
   let sub;
   if (d.reader === 'job') sub = h`Opened from the job file <b>${d.file}</b>. Compare it with the supplier's file before you make the copy.`;
   else if (d.reader === 'history') sub = h`The booking of a copy in the History${d.file ? h`, first read from <b>${d.file}</b>` : ''}. Change anything, then make the copy again.`;
+  else if (d.reader === 'manual') sub = h`<b>${d.file}</b> is on the right. Type the booking in from it: no reader knows this file, so nothing was filled in for you.`;
   else sub = h`Read from <b>${d.file}</b> by ${READER_TEXT[d.reader] ?? d.reader}${d.layout ? ` (${d.layout})` : ''}. Compare it with the supplier's file before you make the copy.`;
   put($('#reviewSub'), sub);
-  $('#againClaude').hidden = d.reader !== 'built-in' || (WEB && !d.upload);
+  $('#againClaude').hidden = !state.status?.claude.connected || !['built-in', 'manual'].includes(d.reader) || (WEB && !d.upload);
   renderChecks();
   renderForm({ fresh });
   renderCopy();
@@ -950,12 +980,19 @@ function checksCard() {
   const d = state.doc;
   const job = state.job;
   const rows = [];
-  for (const p of d.problems ?? []) rows.push(['bad', p]);
+  // Typed in by hand, before the kind of booking is chosen: the chooser below says what to do.
+  const choosing = d.reader === 'manual' && blank(job.type);
+  for (const p of choosing ? [] : d.problems ?? []) rows.push(['bad', p]);
   const statuses = new Set([job.air?.status, ...list(job.hotels).map((x) => x.status)].filter((x) => !blank(x)).map((x) => String(x).toUpperCase()));
   for (const s of statuses) if (s !== 'CONFIRMED') rows.push(['warn', `The status is ${s}: the copy will carry a NOT CONFIRMED watermark.`]);
   const unstated = [...(job.air && blank(job.air.status) ? ['flights'] : []), ...list(job.hotels).filter((x) => blank(x.status)).map((x) => x.name ?? 'a hotel')];
   if (unstated.length) rows.push(['warn', `No status for ${unstated.join(', ')}: the copy will carry a NOT CONFIRMED watermark. Set Status to CONFIRMED if the booking is confirmed.`]);
   const ck = d.check ?? { scanned: true, checked: 0, missing: [] };
+  if (d.reader === 'manual') {
+    const why = /^It looks like/.test(d.builtinReason ?? '') ? `${d.builtinReason} ` : '';
+    const looked = d.check?.scanned ? '' : " Every code and name you type is looked for in the file's text, and marked if it is not there.";
+    rows.push(['info', `${why}Type the booking in from the supplier file on the right.${looked}`]);
+  }
   if (d.reader === 'job') rows.push(['warn', 'Opened from a job file: there is no supplier file to compare with. Check every code, name and date against the supplier\'s file yourself.']);
   else if (d.reader === 'history') {
     const m = d.made ?? {};
@@ -1118,6 +1155,13 @@ function renderForm({ fresh = false } = {}) {
   const job = state.job;
   const type = String(job.type ?? '').toUpperCase();
   const air = job.air && typeof job.air === 'object' ? job.air : null;
+  const choosing = state.doc?.reader === 'manual' && !type;
+  put($('#kindPick'), choosing ? kindCard() : '');
+  if (choosing) {
+    put($('#editForm'), '');
+    $('#workTitle').textContent = 'Type in the booking';
+    return;
+  }
   const parts = [bookingSec(job, air)];
   if (air) parts.push(flightsSec(air), passengersSec(air), rulesSec());
   else if (type.startsWith('AIR') || type === 'PACKAGE') {
@@ -1134,6 +1178,38 @@ function renderForm({ fresh = false } = {}) {
   state.openNext.clear();
   markFields();
   refreshSummaries();
+}
+
+/** A file typed in by hand: what kind of booking it is decides which parts of the form open. */
+function kindCard() {
+  const kinds = [
+    ['AIR_ONEWAY', 'Flight ticket', 'One way, return or multi-city: add the flights and passengers.'],
+    ['HOTEL', 'Hotel voucher', 'One or more hotels, with rooms and guests.'],
+    ['PACKAGE', 'Flight + hotel', 'Flights and hotels on one copy.'],
+  ];
+  return card('What is this booking?', h`<div class="kind-pick">${kinds.map(([k, t, d]) => h`<button class="kind" type="button" data-kind="${k}"><b>${t}</b><small>${d}</small></button>`)}</div>`);
+}
+
+/** Starts the booking typed in by hand: the chosen kind, with one empty flight, hotel or both. */
+function startManual(kind) {
+  const job = structuredClone(state.job);
+  job.type = kind;
+  if (kind !== 'HOTEL') {
+    job.air = { pnr: null, status: null, trip_type: null, international: null, passengers: [TEMPLATE.pax()], journeys: [{ label: 'Onward', segments: [{ ...TEMPLATE.seg(), id: 'S1' }] }], rules: { refundable: null, cancellation: [], change: [] }, info: [] };
+  }
+  if (kind !== 'AIR_ONEWAY') {
+    const ho = TEMPLATE.hotel();
+    ho.rooms[0].guests = [{ ...TEMPLATE.guest(), lead: true }];
+    job.hotels = [ho];
+  }
+  state.orig = normalJob(job);
+  state.job = cloneTracked(state.orig);
+  state.cleanFp = fingerprint();
+  renderForm({ fresh: true });
+  updateSourceOption();
+  scheduleCheck();
+  updateMake();
+  $('#editForm .f[data-path] input')?.focus();
 }
 
 function bookingSec(job, air) {
@@ -1315,7 +1391,7 @@ function markFields() {
     const path = JSON.parse(f.dataset.path);
     const cur = getAt(state.job, path);
     const was = origAt(path);
-    const isChanged = !same(cur, was);
+    const isChanged = state.doc?.reader !== 'manual' && !same(cur, was);
     f.classList.toggle('changed', isChanged);
     if (isChanged) {
       changed += 1;
@@ -1331,7 +1407,7 @@ function markFields() {
     f.classList.toggle('hint', Boolean(hint));
     $('.fn', f).textContent = notFound ? 'Not in the supplier file' : need ? 'Needed for the copy' : hint;
   }
-  state.changes = changed + state.removed;
+  state.changes = state.doc?.reader === 'manual' ? 0 : changed + state.removed;
   renderChangeCount();
 }
 
@@ -1431,7 +1507,7 @@ function workTitle() {
   const guests = list(ho?.rooms).flatMap((r) => list(r.guests));
   const who = list(job?.air?.passengers)[0] ?? guests.find((g) => g.lead) ?? guests[0];
   const ref = job?.air?.pnr ?? ho?.confirmation_no;
-  return [blank(who?.last) ? null : String(who.last).toUpperCase(), blank(ref) ? null : ref].filter(Boolean).join(' · ') || 'Check the booking';
+  return [blank(who?.last) ? null : String(who.last).toUpperCase(), blank(ref) ? null : ref].filter(Boolean).join(' · ') || (state.doc?.reader === 'manual' ? 'Type in the booking' : 'Check the booking');
 }
 
 function bookingCounts() {
@@ -1521,6 +1597,11 @@ function onFormClick(e) {
     afterStructure();
     return;
   }
+  const kind = e.target.closest('[data-kind]');
+  if (kind) {
+    startManual(kind.dataset.kind);
+    return;
+  }
   if (e.target.closest('[data-act="add-air"]')) {
     state.job.air = { pnr: null, status: null, trip_type: null, international: null, passengers: [TEMPLATE.pax()], journeys: [TEMPLATE.journey()], rules: { refundable: null, cancellation: [], change: [] }, info: [] };
     afterStructure();
@@ -1608,7 +1689,8 @@ function updateMake() {
   }
   $('#customPreview').textContent = preview;
   let why = '';
-  if (state.doc.problems?.length) why = 'Fix the problems marked × at the top first.';
+  if (state.doc.reader === 'manual' && blank(state.job?.type)) why = 'Choose what kind of booking this is first.';
+  else if (state.doc.problems?.length) why = 'Fix the problems marked × at the top first.';
   else if (WEB && madeBy().length < 2) why = 'Type your name under “Made by”. It is kept in the History, not printed on the copy.';
   else if (o.price === 'CUSTOM' && !(amount > 0)) why = 'Enter the amount the customer paid.';
   else if (o.price === 'CUSTOM' && gst !== null && !(gst >= 0)) why = 'GST must be an amount, or left empty.';
@@ -1649,6 +1731,7 @@ async function makeCopy() {
     } else body.id = state.doc.id;
     const r = await api('/api/render', body);
     state.result = r;
+    state.panel = 'copy';
     state.madeFp = fp;
     state.cleanFp = fp;
     if (WEB) state.history.loaded = false; // the list has a new copy
@@ -1729,7 +1812,35 @@ async function applyJson() {
 // t: the token of a copy this browser made (no sign-in needed); a copy from the History has none.
 const copyUrl = (r, download = false) => `/api/copy?key=${encodeURIComponent(r.key)}&what=pdf${r.t ? `&t=${encodeURIComponent(r.t)}` : ''}${download ? '&download=1' : ''}`;
 
+/** The right side: the supplier file, or the customer copy (a switch picks one when there is a file). */
 function renderCopy() {
+  const sw = $('#panelSwitch');
+  const panel = state.source ? state.panel : 'copy';
+  sw.hidden = !state.source;
+  for (const b of $$('button', sw)) b.setAttribute('aria-pressed', String(b.dataset.panel === panel));
+  $('#copyStale').hidden = panel === 'source';
+  if (panel === 'source') renderSource();
+  else renderCopyPanel();
+}
+
+/** The supplier file as the browser shows it: a PDF in its viewer, a photo, or a Word file's text. */
+function renderSource() {
+  const src = state.source;
+  for (const id of ['openPdf', 'showFolder', 'downloadPdf', 'newTabPdf', 'deleteCopy']) $(`#${id}`).hidden = true;
+  $('#copyTitle').textContent = 'Supplier file';
+  $('#copyName').textContent = `${src.name} · to check the booking against, not part of the copy`;
+  put($('#copyBanner'), '');
+  const box = $('#reportBox');
+  box.hidden = true;
+  put(box, '');
+  let view;
+  if (src.kind === 'pdf') view = h`<iframe class="pdf-frame" src="${src.url}#view=FitH" title="The supplier's file"></iframe>`;
+  else if (src.kind === 'image') view = h`<figure class="page src-photo"><img src="${src.url}" alt="The supplier's file"></figure>`;
+  else view = src.text.trim() ? h`<pre class="doc-text">${src.text}</pre>` : alertBox('info', 'This Word file has no text to show.');
+  put($('#pages'), view);
+}
+
+function renderCopyPanel() {
   const r = state.result;
   for (const id of ['openPdf', 'showFolder', 'downloadPdf', 'newTabPdf']) $(`#${id}`).hidden = !r;
   $('#deleteCopy').hidden = !r?.canDelete;
@@ -1915,6 +2026,7 @@ async function openCopy(key) {
     const ck = await api('/api/check', { job: m.job, text: '' });
     const doc = { id: null, file: m.source?.file ?? null, reader: 'history', job: m.job, unused: [], problems: ck.problems, check: ck.check, made: { at: m.made ?? m.at, byName: m.byName ?? m.by, source: m.source ?? {} } };
     const result = { key: m.key, name: m.file, report: m.report, ok: m.ok, sample: m.sample, canDelete: m.canDelete, by: m.by, byName: m.byName, at: m.made ?? m.at, fromHistory: true };
+    dropSource();
     loaded(doc, { request: m.request, result });
   } catch (e) {
     if (!e.handled) put($('#historyError'), alertBox('bad', e.message));
@@ -1989,6 +2101,7 @@ function wire() {
   $('#editForm').addEventListener('input', onFormInput);
   $('#editForm').addEventListener('change', onFormInput);
   $('#editForm').addEventListener('click', onFormClick);
+  $('#kindPick').addEventListener('click', onFormClick);
   $('#make').addEventListener('click', makeCopy);
   $('#workView').addEventListener('click', (e) => {
     if (e.target.closest('[data-undo-all]')) undoAll();
@@ -2002,6 +2115,12 @@ function wire() {
   });
   window.addEventListener('beforeunload', (e) => {
     if (unsaved()) e.preventDefault();
+  });
+  $('#panelSwitch').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-panel]');
+    if (!b || state.panel === b.dataset.panel) return;
+    state.panel = b.dataset.panel;
+    renderCopy();
   });
   $('#againClaude').addEventListener('click', readAgainWithClaude);
   $('#editJson').addEventListener('click', openEditor);

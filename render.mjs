@@ -1341,7 +1341,9 @@ const serverless = () => process.platform === 'linux' && Boolean(process.env.VER
 
 /** The browser to print with and its flags: Edge or Chrome on a PC, @sparticuz/chromium on the server. */
 async function browserLaunch() {
-  if (!serverless()) return { exe: findBrowser(), args: ['--headless=new', '--disable-gpu'] };
+  // Since Edge 159 (Dec 2026), Edge on Windows starts a second copy of itself and the first one exits
+  // at once: without this flag the DevTools address never arrives and that copy is left running.
+  if (!serverless()) return { exe: findBrowser(), args: ['--headless=new', '--disable-gpu', '--edge-skip-compat-layer-relaunch'] };
   const { default: chromium } = await import('@sparticuz/chromium');
   chromium.setGraphicsMode = false; // no WebGL needed: skips unpacking SwiftShader
   // The page is our own HTML with data: URIs only, so web security stays on.
