@@ -1187,7 +1187,7 @@ function kindCard() {
     ['HOTEL', 'Hotel voucher', 'One or more hotels, with rooms and guests.'],
     ['PACKAGE', 'Flight + hotel', 'Flights and hotels on one copy.'],
   ];
-  return card('What is this booking?', h`<div class="kind-pick">${kinds.map(([k, t, d]) => h`<button class="kind" type="button" data-kind="${k}"><b>${t}</b><small>${d}</small></button>`)}</div>`);
+  return card('What is this booking?', h`<div class="kind-pick">${kinds.map(([k, t, d]) => h`<button class="kind" type="button" data-booking="${k}"><b>${t}</b><small>${d}</small></button>`)}</div>`);
 }
 
 /** Starts the booking typed in by hand: the chosen kind, with one empty flight, hotel or both. */
@@ -1205,6 +1205,11 @@ function startManual(kind) {
   state.orig = normalJob(job);
   state.job = cloneTracked(state.orig);
   state.cleanFp = fingerprint();
+  // All of it is to be typed in: the empty flight, passenger and room open, ready for it.
+  const air = state.job.air;
+  for (const o of [...list(air?.journeys).flatMap((j) => list(j.segments)), ...list(air?.passengers), ...list(state.job.hotels).flatMap((ho) => list(ho.rooms))]) {
+    state.openNext.add(keyOf(o));
+  }
   renderForm({ fresh: true });
   updateSourceOption();
   scheduleCheck();
@@ -1595,11 +1600,6 @@ function onFormClick(e) {
     const [gone] = parent.splice(idx, 1);
     if (gone && typeof gone === 'object' && origOf.has(gone)) state.removed += 1;
     afterStructure();
-    return;
-  }
-  const kind = e.target.closest('[data-kind]');
-  if (kind) {
-    startManual(kind.dataset.kind);
     return;
   }
   if (e.target.closest('[data-act="add-air"]')) {
@@ -2057,9 +2057,24 @@ function onHistoryClick(e) {
 
 // ---------------------------------------------------------------- wiring
 
+// On the website, the PDF reader and the copy maker go to sleep after some idle minutes, and the
+// first request then waits seconds for them to start. They are woken as the page opens and again
+// when a file is about to be chosen, so nobody waits for that.
+let warmedAt = 0;
+function warmUp() {
+  if (!WEB || Date.now() - warmedAt < 2 * 60 * 1000) return;
+  warmedAt = Date.now();
+  for (const url of ['/api/pdf?warm', '/api/render?warm']) {
+    fetch(url, { headers: { 'X-Requested-With': 'bnt' }, cache: 'no-store' }).catch(() => {});
+  }
+}
+
 function wire() {
   const drop = $('#drop');
   $('#file').addEventListener('change', (e) => readFile(e.target.files[0]));
+  $('#file').addEventListener('click', warmUp);
+  window.addEventListener('dragenter', warmUp);
+  window.addEventListener('focus', warmUp);
   drop.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
@@ -2101,7 +2116,12 @@ function wire() {
   $('#editForm').addEventListener('input', onFormInput);
   $('#editForm').addEventListener('change', onFormInput);
   $('#editForm').addEventListener('click', onFormClick);
-  $('#kindPick').addEventListener('click', onFormClick);
+  // Its own attribute: every form field carries data-kind (text, select…), so a click in a field must
+  // never count as choosing the kind of booking (that wiped the booking on 16 Dec 2026).
+  $('#kindPick').addEventListener('click', (e) => {
+    const pick = e.target.closest('[data-booking]');
+    if (pick && state.job) startManual(pick.dataset.booking);
+  });
   $('#make').addEventListener('click', makeCopy);
   $('#workView').addEventListener('click', (e) => {
     if (e.target.closest('[data-undo-all]')) undoAll();
@@ -2173,6 +2193,7 @@ async function start() {
   // No sign-in to make a copy: straight to the file, with the name this browser remembers.
   loadMadeBy();
   show('start');
+  warmUp();
   try {
     await loadStatus();
     if (state.status.user?.mustChange) openPassword(true);

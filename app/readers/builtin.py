@@ -1,8 +1,10 @@
 """The built-in readers (free, no Claude): one per supplier layout this project knows.
 
-    python -I app/readers/builtin.py <ticket.pdf> [--logos assets/airlines | --inline-logos]
+    python -I app/readers/builtin.py <ticket.pdf> [--logos assets/airlines | --inline-logos] [--text]
 
-Prints {"ok": true, "layout": "...", "job": {...}, "unused": [...]} or {"ok": false, "reason": "..."}.
+Prints {"ok": true, "layout": "...", "job": {...}, "unused": [...]} or {"ok": false, "reason": "..."};
+with --text, also "text": the PDF's plain text, which the checks compare the booking with (one run
+instead of two on the PC).
 
 Each reader knows one layout from real samples and refuses anything unexpected, so a file it does not
 know is typed in by hand instead (or read by Claude, when it is connected). To add a layout: write a module with NAME, detect(text) and
@@ -42,10 +44,28 @@ KNOWN = (
 
 
 def pdf_text(path):
-    import pdfplumber
+    """The PDF's plain text, to tell which reader knows it and to check the booking against it.
 
-    with pdfplumber.open(path) as pdf:
-        return "\n".join((p.extract_text() or "") for p in pdf.pages)
+    pypdfium2 gives it 5-10 times faster than pdfplumber (16 Dec 2026: 0.18 s against 0.8 s for a
+    4-page copy), so a file no reader knows opens at once. Its words come in the file's own order,
+    not sorted by position: fine for both uses (the checks ignore spaces and line breaks). The
+    readers still lay the page out with pdfplumber, and only when one of them knows the file.
+    """
+    try:
+        import pypdfium2
+
+        doc = pypdfium2.PdfDocument(path)
+        try:
+            pages = [doc[i].get_textpage().get_text_bounded() for i in range(len(doc))]
+        finally:
+            doc.close()
+        # pdfium marks a hyphen at a line break with \x02 (and some files with U+FFFE).
+        return "\n".join(pages).replace("\r\n", "\n").replace("\r", "\n").replace("\x02", "-").replace("\ufffe", "-").replace("\x00", "")
+    except ImportError:
+        import pdfplumber
+
+        with pdfplumber.open(path) as pdf:
+            return "\n".join((p.extract_text() or "") for p in pdf.pages)
 
 
 def read_any(path, logos_dir=None, inline_logos=False, text=None):
@@ -82,8 +102,17 @@ def main():
     ap.add_argument("pdf")
     ap.add_argument("--logos", help="folder for airline logos found on the ticket (assets/airlines)")
     ap.add_argument("--inline-logos", action="store_true", help="put airline logos into the job as data: URIs instead")
+    ap.add_argument("--text", action="store_true", help="also give the PDF's plain text")
     args = ap.parse_args()
-    out = read_any(args.pdf, args.logos, args.inline_logos)
+    text = None
+    if args.text:
+        try:
+            text = pdf_text(args.pdf)
+        except Exception:
+            text = ""
+    out = read_any(args.pdf, args.logos, args.inline_logos, text=text)
+    if args.text:
+        out["text"] = text
     sys.stdout.reconfigure(encoding="utf-8")
     print(json.dumps(out, ensure_ascii=False, indent=2))
 

@@ -26,7 +26,9 @@ SHORT_DATE = re.compile(r"^([A-Za-z]{3}),?\s+([A-Za-z]{3})\s+(\d{1,2})$")
 
 
 def detect(text):
-    return bool(re.search(r"^Flight Ticket \(", text, re.M)) and "BOOKING DETAILS" in text and "E-TICKET NO" in text
+    # Not "BOOKING DETAILS": pdfium's text (builtin.pdf_text) does not have that heading. read() still
+    # refuses anything that is not this layout.
+    return bool(re.search(r"^Flight Ticket \(", text, re.M)) and "Booking ID:" in text and "E-TICKET NO" in text
 
 
 def read(path, logos_dir=None, inline_logos=False):

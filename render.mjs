@@ -1351,6 +1351,11 @@ async function browserLaunch() {
   return { exe: await chromium.executablePath(), args };
 }
 
+/** On the website: unpacks Chromium before the first copy is asked for (GET /api/render?warm). */
+export async function warmBrowser() {
+  if (serverless()) await browserLaunch();
+}
+
 async function printPdf(doc, outFile) {
   const launch = await browserLaunch();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'custcopy-'));

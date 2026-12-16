@@ -180,7 +180,9 @@ async function read(doc, { useClaude = false } = {}) {
   let result = null;
   let builtinReason = null;
   if (doc.mime === 'application/pdf' && !useClaude) {
-    const r = python('builtin.py', [doc.path, '--logos', path.join(ROOT, 'assets', 'airlines')]);
+    // One Python run gives the reader's answer and the text the checks need (two runs took a second more).
+    const r = python('builtin.py', [doc.path, '--logos', path.join(ROOT, 'assets', 'airlines'), '--text']);
+    if (typeof r.text === 'string') doc.pdfText = r.text;
     if (r.ok) result = { reader: 'built-in', layout: r.layout, job: r.job, unused: r.unused ?? [] };
     else builtinReason = r.reason;
   }
@@ -200,7 +202,8 @@ async function read(doc, { useClaude = false } = {}) {
   if (String(job.type ?? '').toUpperCase() === 'OTHER') {
     throw new UserError(`This does not look like a flight ticket or a hotel voucher (${job._report?.detected_type ?? 'unknown document'}).`);
   }
-  const text = doc.mime === 'application/pdf' ? python('pdftext.py', [doc.path]).text : doc.mime === DOCX_MIME ? wordText(doc) : '';
+  if (doc.mime === 'application/pdf') doc.pdfText ??= python('pdftext.py', [doc.path]).text;
+  const text = doc.mime === 'application/pdf' ? doc.pdfText : doc.mime === DOCX_MIME ? wordText(doc) : '';
   doc.job = job;
   doc.text = text;
   return {

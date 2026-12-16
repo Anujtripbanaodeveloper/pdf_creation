@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { renderJob, companyStatus } from '../render.mjs';
+import { renderJob, companyStatus, warmBrowser } from '../render.mjs';
 import { validateJob } from '../app/readers/check.mjs';
 import { buildRequest } from '../app/options.mjs';
 import { HttpError, json, sameSite, readJson, guarded } from '../web/server/http.mjs';
@@ -76,8 +76,16 @@ async function makeCopy(request) {
   }
 }
 
+/** GET /api/render?warm, asked for by the page as it opens: the first copy then skips unpacking Chromium. */
+async function warm(request) {
+  sameSite(request);
+  await warmBrowser();
+  return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
+}
+
 export default {
   fetch(request) {
+    if (request.method === 'GET' && new URL(request.url).searchParams.has('warm')) return guarded('render', () => warm(request));
     return guarded('render', () => makeCopy(request));
   },
 };

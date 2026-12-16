@@ -22,20 +22,18 @@ sys.path.insert(0, os.path.join(ROOT, "app", "readers"))
 
 import builtin  # noqa: E402  (app/readers/builtin.py, the same readers as on the PC)
 
+# Loaded when the function starts, not on the first file: the page asks for /api/pdf?warm as it
+# opens, so a cold start is over before anyone has chosen a file.
+import pdfplumber  # noqa: E402,F401
+import pypdfium2  # noqa: E402,F401
+
 logging.getLogger("pdfminer").setLevel(logging.ERROR)
 MAX_BYTES = int(4.4 * 1024 * 1024)  # Vercel's request limit is 4.5 MB
 
 
-def pdf_text(path):
-    import pdfplumber
-
-    with pdfplumber.open(path) as pdf:
-        return "\n".join((p.extract_text() or "") for p in pdf.pages)
-
-
 def read_pdf(path):
     try:
-        text = pdf_text(path)
+        text = builtin.pdf_text(path)
     except Exception:
         text = ""
     try:
@@ -87,6 +85,12 @@ class handler(BaseHTTPRequestHandler):
                 pass
 
     def do_GET(self):
+        # GET /api/pdf?warm: asked for by the page as it opens, so the first file is read at once.
+        if self.path.partition("?")[2].startswith("warm"):
+            self.send_response(204)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return None
         return self.reply(405, {"error": "Use POST."})
 
     def log_message(self, format, *args):  # no request lines in the logs

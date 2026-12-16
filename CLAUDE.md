@@ -114,8 +114,11 @@ Customer Copy" runs `app/start.vbs`, which runs `node app/server.mjs --open`
      (Flight ticket, Hotel voucher, Flight + hotel) and types it in, looking at the file on the
      right. Fields are not marked as edited, but every code and name typed is still looked for in
      the file's text (a PDF's or a Word file's; a photo has none, which the checks say). The
-     REPORT names it "Typed in by hand". The Claude reader stays in the code: with a key, it reads
-     such files instead.
+     REPORT names it "Typed in by hand". The empty flight, passenger and room open ready to type.
+     The Claude reader stays in the code: with a key, it reads such files instead.
+     The kind buttons use `data-booking`, never `data-kind`: every form field carries
+     `data-kind` (text, select…), and sharing it made any click in a field wipe the booking
+     (live for some hours on 16 Dec 2026, reported by the user as choices being "erased").
   3. Field marking. Edited fields turn amber, with Undo on each field and "Undo all". The booking
      is checked again about half a second after typing stops (`/api/check`). A field turns red if
      it is needed or its value is not in the supplier's PDF. Nights get a note when they don't
@@ -131,6 +134,12 @@ Customer Copy" runs `app/start.vbs`, which runs `node app/server.mjs --open`
     `app/readers/builtin.py` tries them in turn; each knows one layout and refuses anything
     unexpected, so the file then opens to be typed in (or goes to Claude, when it is connected). Each was written from one real sample (user,
     16 Dec 2026: "train on it"):
+    - Speed (user, 16 Dec 2026: "scanning fast"). `builtin.pdf_text()` takes the PDF's text with
+      pypdfium2, 5–10 times faster than pdfplumber. That text picks the reader and is what the
+      checks search. pdfplumber lays the page out only inside the reader that knows the file.
+      pdfium's words come in the file's order and some headings are missing (the portal's
+      "BOOKING DETAILS"), so a `detect()` must test strings that `pdf_text()` gives. The window
+      runs Python once per file (`builtin.py --text`).
     - `mmt.py`: MakeMyTrip e-ticket (the reference: one way, one passenger).
     - `flightticket.py`: the agency portal's "Flight Ticket (One Way)" (tripbox; a one-way
       Lufthansa sample with a connection). The ticket shows no status, so the window warns, and the user sets
@@ -245,6 +254,9 @@ working on its own; nothing on the PC uses the website.
   through the account's session number. Logs carry no booking data.
 - **Limits.** Uploads are at most 4.4 MB (Vercel's 4.5 MB request limit); larger photos are
   shrunk in the browser first. A copy takes about 9 s on a cold start and 4–5 s after that.
+- **Warm-up.** As the page opens, and when a file is about to be chosen (at most every 2
+  minutes), it asks for `GET /api/pdf?warm` and `GET /api/render?warm` (204, no data). That
+  starts the sleeping functions and unpacks Chromium before anyone needs them.
 - **Private files stay off Vercel.** `.vercelignore` leaves out `inbox/`, `jobs/`, `output/`,
   `work/`, `reference/`, the reference job and the user's original files. Add any new private
   file there before deploying.
