@@ -11,7 +11,7 @@ There are three ways to use it:
 | | What it is | Start it with |
 | --- | --- | --- |
 | **Window** | A local app on the office PC: drop a PDF, check and edit the booking, make the copy | the desktop shortcut, or `npm start` |
-| **Website** | The same page for staff, with one sign-in per person and an online History (Vercel) | `npx vercel deploy --prod` |
+| **Website** | The same page for staff, with one sign-in per person and an online History (Vercel) | a push to `main` (Vercel deploys it), or `npx vercel deploy --prod` |
 | **Command line** | One job file in, one PDF and a REPORT out | `node render.mjs <job.json>` |
 
 ## How a copy is made
@@ -90,6 +90,10 @@ node render.mjs samples/demo_hotel_onhold.json --sample --out output/samples
 - making copies (`api/render.mjs`, with `@sparticuz/chromium`).
 
 Accounts, settings and the History are kept in a private Vercel Blob store.
+
+The Vercel project is connected to this repository: every push to `main` deploys to production,
+so push only finished, tested changes. Anything the website needs must be committed, because
+a deploy from GitHub only sees committed files.
 
 Environment variables on Vercel:
 

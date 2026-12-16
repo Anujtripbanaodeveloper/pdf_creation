@@ -71,7 +71,7 @@ node render.mjs <job.json> [--sample] [--logo <key>] [--out <dir>] [--keep-html]
 python -I tools/extract.py <file.pdf | image> [--out work/<name>]
 python -I tools/verify.py <copy.pdf> --spec <spec.json> --previews work/previews --json   (render.mjs runs this)
 node app/server.mjs [--open] [--stay]                       (the window; the desktop shortcut runs it with --open)
-npx vercel deploy --prod                                     (publish the website; see "The website")
+npx vercel deploy --prod                                     (publish the website; a push to main also does it)
 node --env-file=<token file> web/admin.mjs list | create <user> [--name "…"] [--staff] | reset <user> | delete <user>
 node --env-file=<token file> web/dev.mjs                     (the website on this PC, http://localhost:4400)
 ```
@@ -157,10 +157,18 @@ Customer Copy" runs `app/start.vbs`, which runs `node app/server.mjs --open`
 
 ## The website (Vercel)
 
-The same page as the window also runs as a website for the staff: https://bookntravel-customer-copy.vercel.app
-(Vercel project `bookntravel-customer-copy`, team `userxskull-9895`, region `bom1` Mumbai; set up
-15 Dec 2026). The user chose one sign-in per person and a History kept online. The PC window
-keeps working on its own; nothing on the PC uses the website.
+The same page as the window also runs as a website for the staff: https://bookntravel-customer-copy-xi.vercel.app
+(Vercel project `bookntravel-customer-copy`, team `anuj-fb82`, region `bom1` Mumbai; moved there
+on 16 Dec 2026 at the user's request, with its own Blob store and accounts). The user chose one
+sign-in per person and a History kept online. The PC window keeps working on its own; nothing on
+the PC uses the website.
+
+- **The code is on GitHub:** https://github.com/Anujtripbanaodeveloper/pdf_creation (branch `main`;
+  it was public on 16 Dec 2026, and the user was advised to make it private). The Vercel project is
+  connected to it, so **every push to `main` goes live**: push only finished, tested changes.
+- **The first site still runs:** https://bookntravel-customer-copy.vercel.app (team
+  `userxskull-9895`, set up 15 Dec 2026) has its own accounts, History and Blob store. This folder
+  is no longer linked to it, and nothing updates it.
 
 - **Parts.**
   - `web/build.mjs` copies `app/ui` into `web/dist` with `<meta name="mode" content="web">`; one
@@ -199,9 +207,11 @@ keeps working on its own; nothing on the PC uses the website.
 - **Testing.** Use only the fictional samples (`samples/demo_package.json`,
   `samples/demo_hotel_onhold.json`) on the live site. Test the built-in readers with real
   supplier PDFs only on the PC (`web/dev.mjs` or the window). Delete test accounts and test copies afterwards.
-- **Changes reach the website only after a redeploy.** After changing render.mjs, `app/ui`, a
-  reader, `config/` or `logos/`, run `npx vercel deploy --prod`, then make one copy on the live
-  site. The first request after a deploy can still reach the old version.
+- **Changes reach the website only after a deploy.** A push to `main` on GitHub deploys by itself.
+  `npx vercel deploy --prod` deploys this folder as it is, uncommitted changes included. Then make
+  one copy on the live site. The first request after a deploy can still reach the old version.
+  A file that `.gitignore` leaves out never reaches a deploy from GitHub: anything the website
+  needs must be committed.
 
 ## Folders
 
