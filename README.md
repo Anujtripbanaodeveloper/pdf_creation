@@ -1,0 +1,130 @@
+# BookNtravel Customer Copy
+
+Turns supplier e-tickets and hotel vouchers into branded A4 **customer copies** for BookNtravel
+(and its MagicFares brand). Supplier names, booking IDs, agent codes and net fares are removed and
+blocked from printing. The agency's branding, contact details and terms are printed in their place.
+
+It handles air tickets (one way, return, multi-city), hotel vouchers and packages (air + hotel).
+
+There are three ways to use it:
+
+| | What it is | Start it with |
+| --- | --- | --- |
+| **Window** | A local app on the office PC: drop a PDF, check and edit the booking, make the copy | the desktop shortcut, or `npm start` |
+| **Website** | The same page for staff, with one sign-in per person and an online History (Vercel) | `npx vercel deploy --prod` |
+| **Command line** | One job file in, one PDF and a REPORT out | `node render.mjs <job.json>` |
+
+## How a copy is made
+
+1. **Read** the supplier file. Built-in readers read these PDFs for free:
+   - MakeMyTrip e-tickets;
+   - the agency portal's "Flight Ticket";
+   - Emirates "Ticket & receipt";
+   - Air India Express itineraries.
+
+   Anything else (other layouts, scans, photos) is read by Claude, once an API key is connected
+   in Settings.
+2. **Check and edit.** Every code and name is compared with the PDF's own text. Edited fields are
+   marked and can be undone.
+3. **Make.** `render.mjs` builds the copy and prints it with Edge or Chrome. It then checks the PDF:
+   - no supplier term appears in it;
+   - every code is printed word for word;
+   - it uses the right fonts;
+   - every page carries "Page X of Y".
+
+Each copy comes with a REPORT listing:
+- the document type;
+- fields shown as "—";
+- the supplier items removed;
+- warnings: short connections, status not confirmed, date mismatches.
+
+Price on the copy: **HIDE** (no fare box), **SOURCE** (the supplier's customer-facing total), or
+**CUSTOM** (your selling price, with GST included or added on top).
+
+## Requirements
+
+- Node.js 22 or later (the project pins 24.x for Vercel).
+- Microsoft Edge or Google Chrome. Set `PDF_BROWSER` to use another path.
+- Python 3 with `pdfplumber`, `pypdfium2`, `pypdf` and `Pillow`.
+- `npm install`, for the Claude reader (`@anthropic-ai/sdk`) and the website's packages.
+
+## Setup on a PC
+
+```
+npm install
+pip install pdfplumber pypdfium2 pypdf pillow
+powershell -ExecutionPolicy Bypass -File app/install-shortcut.ps1   # desktop shortcut
+```
+
+Then fill in the company details: in the window under **Settings → Company details**, or in
+`config/profiles.json`. Until they are filled in, copies are watermarked **SAMPLE** and must not
+be given to customers.
+
+## Commands
+
+```
+npm start                                              # the window (node app/server.mjs --open)
+node render.mjs <job.json> [--sample] [--logo A_LOGO_2] [--out <dir>]
+python -I tools/extract.py <file.pdf | image> --out work/<name>     # text, page images, embedded images
+python -I app/readers/builtin.py <file.pdf>            # try the built-in readers on a PDF
+```
+
+`render.mjs` exit codes:
+- **0**: done.
+- **2**: stopped, and no PDF was written. The cause is one of: company details not filled in, price mode missing, unknown document type, or a supplier term that would have printed.
+- **3**: the PDF failed its checks.
+- **1**: crash.
+
+Try it with the made-up bookings in `samples/`:
+
+```
+node render.mjs samples/demo_package.json --sample --out output/samples
+node render.mjs samples/demo_hotel_onhold.json --sample --out output/samples
+```
+
+## The website
+
+`web/build.mjs` builds the page from `app/ui`. The Vercel functions in `api/` handle:
+- sign-in and accounts;
+- reading PDFs (`api/pdf.py`, the same built-in readers);
+- making copies (`api/render.mjs`, with `@sparticuz/chromium`).
+
+Accounts, settings and the History are kept in a private Vercel Blob store.
+
+Environment variables on Vercel:
+
+| Variable | Purpose |
+| --- | --- |
+| `SESSION_SECRET` | Signs sign-in cookies and encrypts the saved Claude key. Changing it signs everyone out. |
+| `BLOB_READ_WRITE_TOKEN` | The Blob store. |
+| `ANTHROPIC_API_KEY` | Optional. A Claude key for the server; admins can also save one in Settings. |
+
+Accounts are managed in the website's Settings by an admin. To create the first admin, or to unlock
+one, run:
+
+```
+node --env-file=<env file outside this folder> web/admin.mjs list | create <user> [--name "…"] [--staff] | reset <user> | delete <user>
+```
+
+`node --env-file=<env file> web/dev.mjs` runs the website on this PC at http://localhost:4400.
+
+## Folders
+
+| Path | What it holds |
+| --- | --- |
+| `render.mjs` | The renderer: job → HTML → PDF, then the checks |
+| `app/` | The window: `server.mjs`, the page (`ui/`), `readers/` (built-in readers, Claude reader, checks) |
+| `api/`, `web/` | The website: Vercel functions, server code, build, admin and dev tools |
+| `config/` | Company profile (`profiles.json`), terms and conditions (`terms.json`), supplier blocklist (`firewall.json`) |
+| `logos/`, `assets/` | Company logos, airline logos, the bundled fonts (Inter, Roboto Mono; OFL) |
+| `tools/` | `extract.py` (read a source document) and `verify.py` (check a finished PDF) |
+| `samples/` | Made-up example jobs |
+| `MASTER_PROMPT.md` | The rules every copy follows |
+| `CLAUDE.md` | Working notes for Claude Code: the job file format, decisions and open items |
+
+## Customer data stays off GitHub
+
+Supplier files, job files and finished copies hold passengers' personal data. They live in
+`inbox/`, `jobs/`, `output/`, `work/` and `reference/`, which `.gitignore` and `.vercelignore`
+keep out of this repository and off the website. Never commit a real ticket, voucher, job file or
+copy. For examples and tests, use only made-up data like the files in `samples/`.
