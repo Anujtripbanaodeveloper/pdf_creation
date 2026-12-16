@@ -1,0 +1,32 @@
+{
+  "_help": [
+    "Words that must never appear on a customer copy (MASTER_PROMPT.md section 5). render.mjs refuses to write a PDF that contains any of them, and verify.py checks the PDF text again.",
+    "Matching ignores case and whole words only (MMT matches 'MMT' but not 'MMTOW').",
+    "Add every supplier, consolidator or portal you buy from to supplier_names. Each job also lists, under _firewall, the exact supplier IDs, emails, phones and addresses it removed."
+  ],
+  "blocked_terms": [
+    "agency copy",
+    "agent copy",
+    "agent fare",
+    "net fare",
+    "commission",
+    "markup",
+    "mark-up",
+    "PLB",
+    "deal code",
+    "office id",
+    "agent id",
+    "agency id",
+    "IATA code",
+    "queue no"
+  ],
+  "supplier_names": [
+    "MakeMyTrip",
+    "Make My Trip",
+    "MMT",
+    "go-mmt",
+    "MyBiz",
+    "myPartner",
+    "tripbox"
+  ]
+}

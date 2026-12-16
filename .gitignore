@@ -1,0 +1,20 @@
+.vercel
+.env*
+
+# Customer files and the user's own originals hold passengers' personal data.
+inbox/
+jobs/
+output/
+work/
+reference/
+samples/reference_*.json
+assets/*.pdf
+assets/BNT Logo_1.png
+assets/Sectors (10).jpg.jpeg
+
+node_modules/
+web/dist/
+__pycache__/
+*.pyc
+
+.env*

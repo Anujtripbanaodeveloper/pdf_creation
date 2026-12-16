@@ -1,0 +1,40 @@
+{
+  "_help": [
+    "BookNtravel (A) is the only company (there is no company B). A request may name a logo: A_LOGO_1 = BookNtravel (default), A_LOGO_2 = MagicFares. With one company the request can leave the company out.",
+    "Every {{...}} field must be filled before real customer copies can be made; until then only --sample previews print.",
+    "A logo may carry its own name (printed in the header and footer instead of the company name) and its own colours (brand, brand_light, accent, bar); they replace the profile's when that logo is chosen.",
+    "brand = titles and band lines; brand_light = band background; accent = PNR pill, cabin, stars; bar = colour strip at the foot of each page."
+  ],
+  "A": {
+    "_note": "MagicFares (A_LOGO_2) is a brand of the same company: its copies print the name MagicFares (user, 16 Dec 2026) and keep BookNtravel's details and colours.",
+    "name": "BookNtravel",
+    "logos": {
+      "A_LOGO_1": {
+        "file": "logos/bookntravel.png",
+        "label": "BookNtravel"
+      },
+      "A_LOGO_2": {
+        "file": "logos/magicfares.png",
+        "label": "MagicFares",
+        "name": "MagicFares"
+      }
+    },
+    "default_logo": "A_LOGO_1",
+    "address": "{{A_ADDRESS}}",
+    "phone": "{{A_PHONE}}",
+    "email": "{{A_EMAIL}}",
+    "website": "{{A_WEBSITE}}",
+    "gstin": "{{A_GSTIN}}",
+    "emergency": "{{A_EMERGENCY}}",
+    "brand": "#0E4566",
+    "brand_light": "#E7EDF2",
+    "accent": "#F5821F",
+    "bar": [
+      "#F5821F",
+      "#71BF44",
+      "#006DAB",
+      "#0E4566"
+    ],
+    "footer_note": "Thank you for travelling with us"
+  }
+}

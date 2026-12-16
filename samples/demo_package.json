@@ -1,0 +1,103 @@
+{
+  "request": {
+    "company": "A",
+    "logo": "A_LOGO_1",
+    "price": "CUSTOM",
+    "custom": { "amount": 48500, "gst": 2425, "gst_mode": "included" },
+    "customer": "Mr Aarav Mehta • +91 90000 00000",
+    "notes": ["Airport pickup included on arrival in Goa"]
+  },
+  "type": "PACKAGE",
+  "issued": "2026-12-10",
+  "booking_date": "2026-12-10T11:42",
+  "air": {
+    "pnr": "DEMO7Q",
+    "status": "CONFIRMED",
+    "trip_type": "Return",
+    "international": false,
+    "passengers": [
+      { "title": "Mr", "first": "AARAV", "last": "MEHTA", "type": "ADT", "eticket": "999-2400000001", "ff": "6E 1234567", "seats": { "S1": "12A", "S2": "14C", "S3": "9A" }, "meals": { "S1": "VGML" } },
+      { "title": "Mrs", "first": "RIYA", "last": "MEHTA", "type": "ADT", "eticket": "999-2400000002", "seats": { "S1": "12B", "S2": "14D", "S3": "9B" } },
+      { "title": "Mstr", "first": "KABIR", "last": "MEHTA", "type": "CHD", "eticket": "999-2400000003", "seats": { "S1": "12C", "S2": "14E", "S3": "9C" }, "ssr": [{ "code": "CHML", "segments": ["S1"] }] },
+      { "title": "Miss", "first": "ANAYA", "last": "MEHTA", "type": "INF", "eticket": "999-2400000004", "infant_with": 2 }
+    ],
+    "journeys": [
+      {
+        "label": "Onward",
+        "segments": [
+          {
+            "id": "S1", "airline": "IndiGo", "flight": "6E 2145", "aircraft": "A320neo",
+            "from": { "code": "DEL", "city": "New Delhi", "airport": "Indira Gandhi International Airport", "terminal": "T1" },
+            "to": { "code": "BOM", "city": "Mumbai", "airport": "Chhatrapati Shivaji Maharaj International Airport", "terminal": "T2" },
+            "dep": "2026-12-20T06:15", "arr": "2026-12-20T08:25", "duration": "2h 10m", "stops": 0,
+            "cabin": "Economy", "fare_brand": "Saver", "rbd": "R", "fare_basis": "R0IP",
+            "baggage": { "checkin": "15 Kg", "cabin": "7 Kg" }
+          },
+          {
+            "id": "S2", "airline": "IndiGo", "flight": "6E 5311",
+            "from": { "code": "BOM", "city": "Mumbai", "airport": "Chhatrapati Shivaji Maharaj International Airport", "terminal": "T1" },
+            "to": { "code": "GOI", "city": "Goa", "airport": "Dabolim Airport", "terminal": null },
+            "dep": "2026-12-20T09:30", "arr": "2026-12-20T10:40", "duration": "1h 10m", "stops": 0,
+            "cabin": "Economy", "fare_brand": "Saver", "rbd": "R",
+            "baggage": { "checkin": "15 Kg", "cabin": "7 Kg" }
+          }
+        ]
+      },
+      {
+        "label": "Return",
+        "segments": [
+          {
+            "id": "S3", "airline": "IndiGo", "flight": "6E 6402",
+            "from": { "code": "GOI", "city": "Goa", "airport": "Dabolim Airport", "terminal": null },
+            "to": { "code": "DEL", "city": "New Delhi", "airport": "Indira Gandhi International Airport", "terminal": "T1" },
+            "dep": "2026-12-23T23:15", "arr": "2026-12-24T01:55", "duration": "2h 40m", "stops": 0,
+            "cabin": "Economy", "fare_brand": "Saver", "rbd": "R",
+            "baggage": { "checkin": "15 Kg", "cabin": "7 Kg" }
+          }
+        ]
+      }
+    ],
+    "rules": {
+      "refundable": "Partially refundable.",
+      "cancellation": ["Up to 72 hours before departure: ₹3,500 per passenger per sector.", "Within 72 hours of departure: ₹4,500 per passenger per sector."],
+      "change": ["Date change up to 72 hours before departure: ₹3,000 per passenger per sector + fare difference."]
+    },
+    "info": []
+  },
+  "hotels": [
+    {
+      "confirmation_no": "SBR-448120",
+      "status": "CONFIRMED",
+      "name": "Seabreeze Bay Resort",
+      "stars": 4,
+      "address": "Fictional Lane, Candolim, Goa 403515",
+      "phone": "+91 832 000 0000",
+      "email": "stay@seabreeze.example",
+      "landmark": "Near Candolim Beach",
+      "checkin": { "date": "2026-12-20", "time": "2:00 PM" },
+      "checkout": { "date": "2026-12-23", "time": "11:00" },
+      "nights": 3,
+      "rooms": [
+        {
+          "type": "Deluxe Sea View", "bed": "King", "meal_plan": "CP", "adults": 2, "children_ages": [7, 1],
+          "guests": [
+            { "title": "Mr", "first": "Aarav", "last": "Mehta", "lead": true },
+            { "title": "Mrs", "first": "Riya", "last": "Mehta" },
+            { "title": "Mstr", "first": "Kabir", "last": "Mehta" },
+            { "title": "Miss", "first": "Anaya", "last": "Mehta" }
+          ]
+        }
+      ],
+      "inclusions": ["Welcome drink", "Wi-Fi", "Airport pickup"],
+      "special_requests": ["Early check-in", "Baby cot"],
+      "payment": { "mode": "PREPAID", "pay_at_hotel": [{ "amount": 600, "currency": "INR", "note": "Local tourism fee, payable directly at the hotel" }] },
+      "policies": {
+        "cancellation": ["Free cancellation until 15 Dec 2026, 23:59.", "50% of the booking amount is charged for cancellations from 16 Dec 2026 to 18 Dec 2026.", "No refund for cancellations after 18 Dec 2026 or for no-shows."],
+        "id": [],
+        "other": ["Early check-in is subject to availability and may be chargeable."]
+      }
+    }
+  ],
+  "_report": { "detected_type": "PACKAGE (AIR_RETURN + HOTEL) – fictional demo data", "removed": [], "ocr_doubts": [], "notes": [] },
+  "_firewall": []
+}

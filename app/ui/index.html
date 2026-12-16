@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- The PC window (app/server.mjs) fills in the token; web/build.mjs switches the mode to web. -->
+  <meta name="mode" content="local">
+  <meta name="token" content="{{TOKEN}}">
+  <title>Customer Copy · BookNtravel</title>
+  <link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/ui/app.css">
+  <script src="/ui/app.js" defer></script>
+</head>
+<body>
+  <div class="topbar">
+    <header class="top">
+      <img class="brand-logo" src="/logos/bookntravel.png" alt="BookNtravel">
+      <div class="app-name">Customer Copy</div>
+      <div class="top-actions">
+        <button id="newCopyBtn" class="btn ghost signed-in" type="button">New copy</button>
+        <button id="historyBtn" class="btn ghost web-only signed-in" type="button">History</button>
+        <button id="settingsBtn" class="btn ghost signed-in admin-only" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          Settings
+        </button>
+        <details class="user-menu web-only signed-in" id="userMenu">
+          <summary class="btn ghost"><span id="userName"></span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <div class="menu" role="menu">
+            <p class="menu-who" id="userWho"></p>
+            <button type="button" role="menuitem" id="accountsBtn" class="admin-only">People &amp; sign-ins</button>
+            <button type="button" role="menuitem" id="passwordBtn">Change my password</button>
+            <button type="button" role="menuitem" id="signOutBtn">Sign out</button>
+          </div>
+        </details>
+      </div>
+    </header>
+    <div class="stripe" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  </div>
+
+  <div id="offline" class="offline" hidden></div>
+
+  <main>
+    <div id="banners"></div>
+
+    <!-- Web: sign in -->
+    <section id="loginView" class="step" hidden>
+      <form class="login-card" id="loginForm" autocomplete="on">
+        <h1>Sign in</h1>
+        <p class="lead">BookNtravel customer copies. Use the username and password your admin gave you.</p>
+        <label class="field">Username<input id="loginUser" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+        <label class="field">Password<input id="loginPass" name="password" type="password" autocomplete="current-password" required></label>
+        <div id="loginError"></div>
+        <button class="btn primary big" type="submit" id="loginBtn">Sign in</button>
+      </form>
+    </section>
+
+    <!-- The supplier file -->
+    <section id="startView" class="step" hidden>
+      <div class="hero">
+        <h1>Make a customer copy</h1>
+        <p class="lead">Choose the supplier's e-ticket. The copy carries your branding; the supplier's name, booking IDs and contact details are left off.</p>
+        <label id="drop" class="drop" tabindex="0">
+          <input id="file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.json" hidden>
+          <span class="drop-icon" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M12 18v-6"/><path d="m9 15 3-3 3 3"/></svg>
+          </span>
+          <span class="drop-title">Drop the supplier PDF here</span>
+          <span class="drop-sub">or <u>choose a file</u> · PDF, JPG or PNG</span>
+        </label>
+        <div id="readError"></div>
+        <div class="readers">
+          <div class="reader">
+            <span class="dot on" aria-hidden="true"></span>
+            <div><b>Built-in reader · free</b><span><span class="local-only">PDFs from MakeMyTrip, Emirates, Air India Express and the portal’s Flight Ticket, read on this PC.</span><span class="web-only">PDFs from MakeMyTrip, Emirates, Air India Express and the portal’s Flight Ticket.</span></span></div>
+          </div>
+          <div class="reader" id="claudeReader"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- One screen per booking: the booking and the options on the left, the copy on the right -->
+    <section id="workView" class="step" hidden>
+      <div class="work-head">
+        <div>
+          <h1 id="workTitle">Check the booking</h1>
+          <p class="lead" id="reviewSub"></p>
+        </div>
+        <div class="head-actions">
+          <button id="againClaude" class="btn ghost" type="button">Read again with Claude</button>
+          <button id="editJson" class="btn ghost" type="button" title="All the booking data at once, for anything the form does not show">Raw data</button>
+          <button id="startOver" class="btn ghost" type="button">Another file</button>
+        </div>
+      </div>
+      <div id="reviewError"></div>
+      <div class="work">
+        <div class="work-left">
+          <div id="workChecks"></div>
+
+          <section class="card">
+            <h3>Copy options</h3>
+            <div class="body opts" id="optionsPanel">
+              <h2>Logo</h2>
+              <div id="logos" class="logo-pick"></div>
+
+              <h2>Price on the copy</h2>
+              <label class="choice"><input type="radio" name="price" value="HIDE" checked><span><b>No price</b><small>The copy shows no fare box.</small></span></label>
+              <label class="choice" id="sourceOpt"><input type="radio" name="price" value="SOURCE"><span><b>Fare from the ticket</b><small id="sourceText"></small></span></label>
+              <label class="choice"><input type="radio" name="price" value="CUSTOM"><span><b>Your price</b><small>The amount the customer paid you.</small></span></label>
+              <div id="customFields" class="custom" hidden>
+                <div class="row2">
+                  <label class="field">Amount (₹)<input id="amount" inputmode="decimal" autocomplete="off" placeholder="25,000"></label>
+                  <label class="field">GST (₹, optional)<input id="gst" inputmode="decimal" autocomplete="off" placeholder="1,250"></label>
+                </div>
+                <div class="seg-toggle" role="radiogroup" aria-label="GST">
+                  <label><input type="radio" name="gstMode" value="included" checked><span>GST included</span></label>
+                  <label><input type="radio" name="gstMode" value="extra"><span>GST added on top</span></label>
+                </div>
+                <p class="preview-line" id="customPreview"></p>
+              </div>
+
+              <h2>Prepared for <small>optional</small></h2>
+              <input id="customer" type="text" autocomplete="off" placeholder="Customer name or mobile">
+
+              <h2>Notes <small>optional · one per line</small></h2>
+              <textarea id="notes" rows="3" placeholder="e.g. Airport pickup included"></textarea>
+            </div>
+          </section>
+
+          <div id="editForm"></div>
+
+          <div class="make-bar">
+            <div id="makeError"></div>
+            <div class="make-row">
+              <div class="make-info"><span id="changeCount"></span><span class="hint" id="makeHint"></span></div>
+              <button id="make" class="btn primary" type="button" title="Ctrl+Enter">Make customer copy</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="work-right">
+          <div class="copy-bar">
+            <div class="copy-what">
+              <h2 id="copyTitle">Customer copy</h2>
+              <p class="mono" id="copyName"></p>
+            </div>
+            <div class="head-actions">
+              <button id="openPdf" class="btn primary local-only" type="button">Open PDF</button>
+              <button id="showFolder" class="btn ghost local-only" type="button">Show in folder</button>
+              <a id="downloadPdf" class="btn primary web-only" href="#" download>Download PDF</a>
+              <a id="newTabPdf" class="btn ghost web-only" href="#" target="_blank" rel="noopener">Open in new tab</a>
+              <button id="deleteCopy" class="btn ghost danger web-only" type="button">Delete</button>
+            </div>
+          </div>
+          <div id="copyStale"></div>
+          <div id="copyBanner"></div>
+          <div id="pages" class="pages"></div>
+          <details id="reportBox" class="card sec report-card" hidden></details>
+        </div>
+      </div>
+    </section>
+
+    <!-- Web: the history of copies -->
+    <section id="historyView" class="step" hidden>
+      <div class="step-head">
+        <div>
+          <h1>History</h1>
+          <p class="lead">Every customer copy made online, newest first. Open one to download it again, or to make it again with other options.</p>
+        </div>
+        <div class="head-actions">
+          <input id="historySearch" class="search" type="search" placeholder="Search name, PNR, person…" autocomplete="off" aria-label="Search the history">
+          <button id="historyRefresh" class="btn ghost" type="button">Refresh</button>
+        </div>
+      </div>
+      <div id="historyError"></div>
+      <div class="card"><div class="flush" id="historyTable"></div></div>
+      <div class="more"><button id="historyMore" class="btn ghost" type="button" hidden>Show older copies</button></div>
+    </section>
+  </main>
+
+  <!-- Settings -->
+  <dialog id="settings" aria-labelledby="settingsTitle">
+    <div class="dlg">
+      <div class="dlg-head">
+        <h2 id="settingsTitle">Settings</h2>
+        <button class="x" type="button" data-close aria-label="Close">&times;</button>
+      </div>
+      <div class="dlg-body">
+        <section>
+          <h3>Company details</h3>
+          <p class="hint">Printed in the header and footer of every copy, for both logos. Until every field is filled in, copies are marked SAMPLE.</p>
+          <div class="grid2" id="companyForm">
+            <label class="field">Company name<input name="name" type="text" autocomplete="off"></label>
+            <label class="field">Phone / WhatsApp<input name="phone" type="text" autocomplete="off"></label>
+            <label class="field span2">Address<input name="address" type="text" autocomplete="off"></label>
+            <label class="field">Email<input name="email" type="text" autocomplete="off"></label>
+            <label class="field">Website<input name="website" type="text" autocomplete="off"></label>
+            <label class="field">GSTIN<input name="gstin" type="text" autocomplete="off"></label>
+            <label class="field">24x7 emergency number<input name="emergency" type="text" autocomplete="off"></label>
+            <label class="field span2">Footer note<input name="footer_note" type="text" autocomplete="off"></label>
+          </div>
+          <div class="btns">
+            <button id="saveCompany" class="btn primary" type="button">Save company details</button>
+            <span id="companyMsg" class="msg"></span>
+          </div>
+        </section>
+        <section>
+          <h3>Claude</h3>
+          <p class="hint">Claude reads the files the built-in reader can't: other suppliers' tickets, hotel vouchers, scans and photos.</p>
+          <div id="claudeState"></div>
+          <label class="field">API key<input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…"></label>
+          <div class="btns">
+            <button id="saveKey" class="btn primary" type="button">Save key</button>
+            <button id="checkKey" class="btn ghost" type="button">Check connection</button>
+            <button id="removeKey" class="btn ghost danger" type="button">Remove key</button>
+          </div>
+          <ul class="small-list">
+            <li>Create a key at console.anthropic.com, under API keys. Each file Claude reads costs roughly ₹10–25, billed to that account.</li>
+            <li class="local-only">When Claude reads a file, the file is sent to Anthropic. PDFs the built-in reader knows are still read on this PC, for free.</li>
+            <li class="local-only">The key is kept only on this PC, in your Windows user folder.</li>
+            <li class="web-only">When Claude reads a file, the file is sent to Anthropic. PDFs the built-in reader knows are read by it, for free.</li>
+            <li class="web-only">The key is kept encrypted on the server. Only admins can change it; everyone signed in can use it.</li>
+          </ul>
+        </section>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Edit the booking data -->
+  <dialog id="editor" class="wide" aria-labelledby="editorTitle">
+    <div class="dlg">
+      <div class="dlg-head">
+        <h2 id="editorTitle">Booking data</h2>
+        <button class="x" type="button" data-close aria-label="Close">&times;</button>
+      </div>
+      <div class="dlg-body">
+        <p class="hint">The data read from the supplier file. Change a value only to match the supplier's file exactly. Leave a value as null when the file doesn't show it.</p>
+        <textarea id="jsonText" spellcheck="false" aria-label="Booking data"></textarea>
+        <p class="error" id="jsonError"></p>
+      </div>
+      <div class="dlg-foot">
+        <button class="btn ghost" type="button" data-close>Cancel</button>
+        <button id="applyJson" class="btn primary" type="button">Apply changes</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Web: change password (also the first sign-in with a temporary password) -->
+  <dialog id="passwordDlg" aria-labelledby="passwordTitle">
+    <form class="dlg" id="passwordForm" method="dialog">
+      <div class="dlg-head">
+        <h2 id="passwordTitle">Change my password</h2>
+        <button class="x" type="button" data-close aria-label="Close" id="passwordClose">&times;</button>
+      </div>
+      <div class="dlg-body">
+        <p class="hint" id="passwordHint">At least 10 characters. A few words you will remember work well.</p>
+        <input type="text" name="username" autocomplete="username" id="passwordUser" hidden>
+        <label class="field">Current password<input id="pwCurrent" type="password" autocomplete="current-password" required></label>
+        <label class="field">New password<input id="pwNext" type="password" autocomplete="new-password" required minlength="10"></label>
+        <label class="field">New password again<input id="pwAgain" type="password" autocomplete="new-password" required minlength="10"></label>
+        <p class="error" id="passwordError"></p>
+      </div>
+      <div class="dlg-foot">
+        <button class="btn primary" type="submit" id="passwordSave">Save new password</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Web: people and sign-ins (admins) -->
+  <dialog id="accounts" class="wide" aria-labelledby="accountsTitle">
+    <div class="dlg">
+      <div class="dlg-head">
+        <h2 id="accountsTitle">People &amp; sign-ins</h2>
+        <button class="x" type="button" data-close aria-label="Close">&times;</button>
+      </div>
+      <div class="dlg-body">
+        <div id="accountsMsg"></div>
+        <div id="accountsTable"></div>
+        <section>
+          <h3>Add a person</h3>
+          <p class="hint">They get a temporary password to sign in once; then they choose their own. Staff make copies and see the history. Admins also manage people, company details and the Claude key, and can delete any copy.</p>
+          <form class="grid3" id="addForm">
+            <label class="field">Username<input id="newUser" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="e.g. priya" required pattern="[a-z0-9][a-z0-9.\-]{1,31}"></label>
+            <label class="field">Name<input id="newName" type="text" autocomplete="off" placeholder="e.g. Priya Sharma"></label>
+            <label class="field">Role<select id="newRole"><option value="staff">Staff</option><option value="admin">Admin</option></select></label>
+            <div class="btns span3"><button class="btn primary" type="submit">Add person</button></div>
+          </form>
+        </section>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Suggestions for the booking form -->
+  <datalist id="dl-status"><option value="CONFIRMED"><option value="ON HOLD"><option value="WAITLISTED"><option value="CANCELLED"></datalist>
+  <datalist id="dl-title"><option value="Mr"><option value="Mrs"><option value="Ms"><option value="Miss"><option value="Mstr"><option value="Dr"></datalist>
+  <datalist id="dl-trip"><option value="One way"><option value="Return"><option value="Multi-city"></datalist>
+  <datalist id="dl-journey"><option value="Onward"><option value="Return"></datalist>
+  <datalist id="dl-cabin"><option value="Economy"><option value="Premium Economy"><option value="Business"><option value="First"></datalist>
+  <datalist id="dl-meal"><option value="EP"><option value="CP"><option value="MAP"><option value="AP"><option value="AI"></datalist>
+  <datalist id="dl-currency"><option value="INR"><option value="USD"><option value="AED"><option value="EUR"><option value="GBP"><option value="SGD"><option value="THB"></datalist>
+
+  <div id="overlay" class="overlay" hidden>
+    <div class="spin-box" role="status" aria-live="polite">
+      <div class="spinner" aria-hidden="true"></div>
+      <p id="overlayText"></p>
+    </div>
+  </div>
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

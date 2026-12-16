@@ -1,0 +1,40 @@
+{
+  "request": {
+    "company": "A",
+    "price": "HIDE",
+    "customer": null,
+    "notes": []
+  },
+  "type": "HOTEL",
+  "issued": "2026-12-14",
+  "booking_date": "2026-12-14T16:05",
+  "hotels": [
+    {
+      "confirmation_no": "HLD-30917",
+      "status": "ON HOLD",
+      "name": "Hilltop Pines Retreat",
+      "stars": 3,
+      "address": "Fictional Road, Mall Road Area, Manali, Himachal Pradesh 175131",
+      "phone": "+91 1902 000 000",
+      "email": null,
+      "landmark": null,
+      "checkin": { "date": "2027-01-05", "time": "12:00" },
+      "checkout": { "date": "2027-01-08", "time": "10:00" },
+      "nights": 3,
+      "rooms": [
+        { "type": "Super Deluxe Room", "bed": "Double", "meal_plan": "MAP", "meal_words": "Breakfast + dinner", "adults": 2, "guests": [{ "title": "Mr", "first": "ROHAN", "last": "VERMA", "lead": true }, { "title": "Mrs", "first": "NEHA", "last": "VERMA" }] },
+        { "type": "Super Deluxe Room", "bed": "Twin", "meal_plan": "MAP", "meal_words": "Breakfast + dinner", "adults": 2, "children_ages": [10], "guests": [{ "title": "Mr", "first": "SAMEER", "last": "VERMA" }, { "title": "Ms", "first": "ISHA", "last": "VERMA" }] }
+      ],
+      "inclusions": [],
+      "special_requests": ["Rooms next to each other"],
+      "payment": { "mode": "PAY_AT_HOTEL", "pay_at_hotel": [{ "amount": 18600, "currency": "INR", "note": "Balance for 2 rooms, 3 nights" }] },
+      "policies": {
+        "cancellation": ["Free cancellation until 31 Dec 2026.", "From 01 Jan 2027: one night's charge per room."],
+        "id": ["Unmarried local couples are not permitted."],
+        "other": []
+      }
+    }
+  ],
+  "_report": { "detected_type": "HOTEL – fictional demo data", "removed": [], "ocr_doubts": [], "notes": [] },
+  "_firewall": []
+}

@@ -1,0 +1,5 @@
+# For the website's PDF reader (api/pdf.py), the same packages as on the PC.
+pdfplumber==0.11.10
+pdfminer.six==20260107
+pypdfium2==5.14.0
+pillow==13.0.0

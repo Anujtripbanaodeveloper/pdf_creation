@@ -1,0 +1,100 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "node web/build.mjs",
+  "outputDirectory": "web/dist",
+  "regions": [
+    "bom1"
+  ],
+  "functions": {
+    "api/app.mjs": {
+      "maxDuration": 300,
+      "includeFiles": "{config/**,logos/**,samples/demo_package.json,CLAUDE.md,MASTER_PROMPT.md}"
+    },
+    "api/render.mjs": {
+      "maxDuration": 120,
+      "includeFiles": "{config/**,logos/**,assets/fonts/**,assets/airlines/**,node_modules/@sparticuz/chromium/bin/**}",
+      "excludeFiles": "node_modules/@napi-rs/**"
+    },
+    "api/pdf.py": {
+      "maxDuration": 60,
+      "excludeFiles": "{node_modules/**,web/**,assets/**,logos/**,samples/**,config/**,tools/**,app/ui/**,app/*.mjs,app/*.ico,app/readers/*.mjs,api/*.mjs,render.mjs,*.md,package.json,package-lock.json,vercel.json}"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/:route(login|logout|status|password|users|account|company|key|key-check|read-claude|check|history|copy|copy-delete)",
+      "destination": "/api/app?route=:route"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "Strict-Transport-Security",
+          "value": "max-age=63072000"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(), microphone=(), geolocation=(), payment=()"
+        },
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; frame-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        }
+      ]
+    },
+    {
+      "source": "/index.html",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; frame-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        }
+      ]
+    },
+    {
+      "source": "/ui/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        }
+      ]
+    }
+  ]
+}

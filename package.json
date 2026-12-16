@@ -1,0 +1,25 @@
+{
+  "name": "bookntravel-customer-copy",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Branded customer copies (e-tickets, hotel vouchers, packages) from supplier documents, with a desktop window and a website.",
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "start": "node app/server.mjs --open",
+    "render": "node render.mjs",
+    "build": "node web/build.mjs",
+    "web": "node web/build.mjs && node web/dev.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0",
+    "@sparticuz/chromium": "^158.0.1",
+    "@vercel/blob": "^2.9.0",
+    "pdfjs-dist": "^6.5.438"
+  },
+  "overrides": {
+    "zod": "^4.6.6"
+  }
+}
