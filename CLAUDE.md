@@ -74,6 +74,7 @@ node app/server.mjs [--open] [--stay]                       (the window; the des
 npx vercel deploy --prod                                     (publish the website; a push to main also does it)
 node --env-file=<token file> web/admin.mjs list | create <user> [--name "…"] [--staff] | reset <user> | delete <user>
 node --env-file=<token file> web/dev.mjs                     (the website on this PC, http://localhost:4400)
+node web/set-database-url.mjs --ref <supabase project ref>  (after a database password reset: saves DATABASE_URL in Vercel, redeploys)
 ```
 
 - `--sample` builds a preview even while the company profile still has `{{…}}` placeholders. Gaps
@@ -374,11 +375,16 @@ PACKAGE), `hotels` (HOTEL and PACKAGE), `source_price` (SOURCE only), `_report`,
 - The user will send changes to the format.
 - The user plans to connect a Claude API key in Settings (15 Dec 2026). The window and the website
   each keep their own key.
-- Booking records (16 Dec 2026). The Supabase tables are made and empty. The user still has to:
-  - put `DATABASE_URL` (Transaction pooler) on Vercel and redeploy;
-  - reset the database password, which they posted in the chat.
-
-  Until then the History runs from the Blob store and shows only copies younger than 5 hours.
+- Booking records are live (16 Dec 2026): `DATABASE_URL` is set on Vercel as a secret, and a
+  made-up test copy was recorded and deleted. Older copies are added to the records when an
+  admin first opens the History.
+  - It still uses the password the user posted in the chat. Supabase refuses to change the
+    `postgres` password over SQL ("Only superusers can alter privileged roles"), so the user
+    must reset it in the dashboard. They then run
+    `node web/set-database-url.mjs --ref <ref>` in a terminal and paste the new password,
+    hidden. The script tests it, saves it in Vercel and redeploys.
+  - The Vercel CLI on this PC is signed in to the website's account (`anuj-fb82`), not the
+    old site's.
 - The website runs on Vercel's free Hobby plan, which is for non-commercial use only; business use
   needs Pro. Its Blob store allows 1 GB and 2,000 uploads, copies and lists a month, and access
   stops at the limit. The user was told on 15 Dec 2026, and the plan is their decision.
