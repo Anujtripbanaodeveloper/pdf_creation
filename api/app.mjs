@@ -14,7 +14,7 @@ import { DOCX_MIME, DocxError, docxText } from '../app/readers/docx.mjs';
 import { validateJob, crossCheck } from '../app/readers/check.mjs';
 import { HttpError, json, bytes, sameSite, readJson, readBody, guarded } from '../web/server/http.mjs';
 import { requireUser, optionalUser, copyTokenOk, signIn, sessionCookie, clearCookie, newAccount, hashPassword, checkPassword, passwordProblem, tempPassword, publicUser } from '../web/server/auth.mjs';
-import { getUser, saveUser, deleteUser, listUsers, listCopies, getCopy, deleteCopy, parseCopyKey, USERNAME, StoreConflict } from '../web/server/store.mjs';
+import { getUser, saveUser, deleteUser, listUsers, listCopies, getCopy, deleteCopy, parseCopyKey, pdfExpired, sweepExpired, USERNAME, StoreConflict } from '../web/server/store.mjs';
 import { status, saveCompany, claudeKey, saveClaudeKey, claudeState } from '../web/server/settings.mjs';
 
 const UPLOAD_TYPES = { pdf: 'application/pdf', docx: DOCX_MIME, png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' };
@@ -145,6 +145,7 @@ async function copyFile(user, url) {
   const info = parseCopyKey(key);
   if (!info) throw new HttpError(404, 'No such copy.');
   if (!user && url.searchParams.get('what') !== 'pdf') throw new HttpError(401, 'Please sign in.', { login: true });
+  if (pdfExpired(info)) throw new HttpError(410, 'This PDF was deleted 5 hours after it was made. Its booking details stay in the History.');
   const copy = await getCopy(key);
   if (!copy) throw new HttpError(404, 'This copy has been deleted.');
   if (url.searchParams.get('what') === 'pdf') {
@@ -190,8 +191,13 @@ async function route(request) {
   // Open to everyone: no sign-in is needed to make a copy.
   if (name === 'status' && method === 'GET') {
     const { user, renew } = await optionalUser(request);
+    // Whenever the page is opened, PDFs past their 5 hours go (one database query, every 10 minutes at most).
+    await sweepExpired().catch((e) => console.error('[sweep]', e?.name ?? 'Error', String(e?.message ?? '').slice(0, 160)));
     return withCookie(json(await status(user)), renew);
   }
+  // Vercel's daily cron (vercel.json), and a backstop for days nobody opens the site: it only
+  // deletes PDFs that are past their 5 hours already, so it needs no sign-in.
+  if (name === 'cleanup' && method === 'GET') return json({ deleted: await sweepExpired({ all: true }) });
   if (name === 'read-claude' && method === 'POST') return json(await readClaude(request));
   if (name === 'docx' && method === 'POST') return json(await wordFileText(request));
   if (name === 'check' && method === 'POST') {
@@ -250,8 +256,10 @@ async function route(request) {
       break;
     case 'GET history': {
       const limit = Math.min(200, Math.max(10, Number(url.searchParams.get('limit')) || 60));
-      const page = await listCopies({ cursor: url.searchParams.get('cursor') || undefined, limit });
-      response = json({ items: page.items.map((c) => ({ ...c, canDelete: canDelete(user) })), cursor: page.cursor });
+      const q = String(url.searchParams.get('q') ?? '').trim().slice(0, 80);
+      await sweepExpired().catch((e) => console.error('[sweep]', e?.name ?? 'Error', String(e?.message ?? '').slice(0, 160)));
+      const page = await listCopies({ cursor: url.searchParams.get('cursor') || undefined, limit, q });
+      response = json({ items: page.items.map((c) => ({ ...c, canDelete: canDelete(user) })), cursor: page.cursor, records: page.records, q });
       break;
     }
     case 'GET copy':

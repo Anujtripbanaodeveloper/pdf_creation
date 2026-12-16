@@ -190,6 +190,11 @@ Customer Copy" runs `app/start.vbs`, which runs `node app/server.mjs --open`
   test copy of a real booking replaces the user's own copy of it (this happened on 16 Dec 2026).
   Move the user's copy aside first and put it back afterwards, or test Make with the fictional
   samples only. Delete test uploads from `inbox/` afterwards.
+- **Files go after 5 hours** (user, 16 Dec 2026: every PDF "should get auto delete after 5 hours",
+  on the PC too, the older files included). The window deletes the files at the top of `inbox/`
+  and `output/` that arrived more than 5 hours ago, when it starts and every 10 minutes while it
+  runs (`sweepOldFiles()`). "Arrived" is the later of created and changed. `output/samples` (the
+  made-up examples) stays. A copy the user wants to keep must be saved elsewhere.
 - The copy panel on the right is sticky and has the window's height (`calc(100vh - 100px)`).
   On the booking screen, main's bottom padding stays small (14px), so the panel never slides up
   under the header when the page is scrolled to the bottom.
@@ -227,15 +232,38 @@ working on its own; nothing on the PC uses the website.
   - `api/pdf.py` (Python) reads an uploaded PDF: its text plus the built-in readers (`builtin.py`).
     `requirements.txt` pins its packages.
   - `web/server/`: `auth.mjs` (scrypt passwords, signed cookie, lock after 5 wrong tries),
-    `store.mjs` (Vercel Blob), `settings.mjs`, `http.mjs`, `verify.mjs`.
-- **Storage.** There is no database, only one private Vercel Blob store: `users/<username>.json`,
+    `store.mjs` (Vercel Blob), `db.mjs` (booking records), `settings.mjs`, `http.mjs`, `verify.mjs`.
+- **Storage.** One private Vercel Blob store: `users/<username>.json`,
   `settings/*.json` (company details over `config/profiles.json`; the Claude key encrypted with
   AES-256-GCM), and `copies/<reverse time>_<random>_<maker>_<file>.json` (the PDF, job, options,
   REPORT and `byName`, the name typed under Made by; `<maker>` is that name as `nameSlug()` writes
   it; newest first). Copies hold passengers' personal data: never copy them off the store for tests.
+- **Booking records** (user, 16 Dec 2026, Supabase Postgres in Mumbai). With `DATABASE_URL` set,
+  each copy also gets one row in `bookntravel.copies`: key, when, Made by, type, PNR or
+  confirmation no., status, names, route, hotel, travel date, Prepared for, price, logo. The
+  History lists and searches these rows (`?q=`, server-side). Copies made before the database
+  are added once from their Blob names, marked by `bookntravel.meta` row `blob-import`. Deleting a
+  copy deletes its row. `db.mjs` makes the schema itself. The schema is not one the Data API
+  publishes, row-level security is on with no policies, and `anon`/`authenticated` have no
+  grants, so the publishable key reads nothing. Without `DATABASE_URL`, or while the database is
+  down, everything runs from the Blob store alone. The rows hold names: never log them. The PC
+  window writes no records.
+- **PDFs go after 5 hours** (`KEEP_PDF_HOURS`). An older copy is refused (410) and hidden from a
+  History without records. `sweepExpired()` deletes it:
+  - with a database: when the page opens or the History loads (one query, every 10 minutes at
+    most), and its row stays with `pdf_deleted_at` set;
+  - by the daily Vercel cron (`/api/cleanup`, 21:00 UTC; Hobby allows one run a day), which
+    lists the Blob store.
+
+  A PDF a person downloaded is out of reach. Supplier files uploaded to the website are never
+  kept (api/pdf.py deletes them at once).
 - **Environment variables** on Vercel: `SESSION_SECRET` (signs cookies, encrypts the Claude key;
   changing it signs everyone out and loses the saved key) and `BLOB_READ_WRITE_TOKEN`. Optional:
-  `ANTHROPIC_API_KEY`. For `web/admin.mjs` or `web/dev.mjs`, pull the token with
+  `ANTHROPIC_API_KEY`, and `DATABASE_URL`: the Supabase **Transaction pooler** string,
+  `postgresql://postgres.<project ref>:<password>@aws-1-ap-south-1.pooler.supabase.com:6543/postgres`.
+  Vercel cannot reach the direct `db.<ref>.supabase.co` address (IPv6 only). A password with
+  `@` or another special character must be percent-encoded. Never commit the project ref with
+  the password, and never write either into the project. For `web/admin.mjs` or `web/dev.mjs`, pull the token with
   `npx vercel env pull <file> --environment development` into a folder **outside** the project,
   and delete the file afterwards. Never write `.env*` files in the project.
 - **Roles.** Everyone, signed in or not, reads files, checks bookings and makes copies. Admins
@@ -263,6 +291,9 @@ working on its own; nothing on the PC uses the website.
 - **Testing.** Use only the fictional samples (`samples/demo_package.json`,
   `samples/demo_hotel_onhold.json`) on the live site. Test the built-in readers with real
   supplier PDFs only on the PC (`web/dev.mjs` or the window). Delete test accounts and test copies afterwards.
+  Tests against the database use made-up bookings only. Afterwards empty `bookntravel.copies`
+  **and** `bookntravel.meta`: a `blob-import` row left by a test would stop the live site from
+  adding its own older copies.
 - **Changes reach the website only after a deploy.** A push to `main` on GitHub deploys by itself.
   `npx vercel deploy --prod` deploys this folder as it is, uncommitted changes included. Then make
   one copy on the live site. The first request after a deploy can still reach the old version.
@@ -275,7 +306,7 @@ working on its own; nothing on the PC uses the website.
 | --- | --- |
 | `render.mjs` | The renderer: job → HTML → PDF in headless Edge over the DevTools protocol, then checks |
 | `app/` | The window: `server.mjs`, the page in `ui/`, `readers/` (built-in readers, Claude, checks), `start.vbs`, `install-shortcut.ps1`, `icon.ico` |
-| `package.json`, `node_modules/` | npm packages: `@anthropic-ai/sdk` (window and website); `@sparticuz/chromium`, `@vercel/blob`, `pdfjs-dist` (website only) |
+| `package.json`, `node_modules/` | npm packages: `@anthropic-ai/sdk` (window and website); `@sparticuz/chromium`, `@vercel/blob`, `pdfjs-dist`, `postgres` (website only) |
 | `api/`, `web/`, `vercel.json`, `.vercelignore`, `requirements.txt` | The website: Vercel functions, its server code and build, settings, and what is never uploaded |
 | `tools/extract.py`, `tools/verify.py` | Read a source document; verify a finished PDF and save page previews |
 | `config/profiles.json` | The company profile (A, BookNtravel): details, both logos, colours |
@@ -343,6 +374,11 @@ PACKAGE), `hotels` (HOTEL and PACKAGE), `source_price` (SOURCE only), `_report`,
 - The user will send changes to the format.
 - The user plans to connect a Claude API key in Settings (15 Dec 2026). The window and the website
   each keep their own key.
+- Booking records (16 Dec 2026). The Supabase tables are made and empty. The user still has to:
+  - put `DATABASE_URL` (Transaction pooler) on Vercel and redeploy;
+  - reset the database password, which they posted in the chat.
+
+  Until then the History runs from the Blob store and shows only copies younger than 5 hours.
 - The website runs on Vercel's free Hobby plan, which is for non-commercial use only; business use
   needs Pro. Its Blob store allows 1 GB and 2,000 uploads, copies and lists a month, and access
   stops at the limit. The user was told on 15 Dec 2026, and the plan is their decision.

@@ -93,7 +93,12 @@ node render.mjs samples/demo_hotel_onhold.json --sample --out output/samples
 - reading PDFs (`api/pdf.py`, the same built-in readers);
 - making copies (`api/render.mjs`, with `@sparticuz/chromium`).
 
-Accounts, settings and the History are kept in a private Vercel Blob store.
+Accounts, settings and the copies are kept in a private Vercel Blob store. Each copy's PDF is
+deleted 5 hours after it was made. With `DATABASE_URL` set, each copy also gets a booking record
+in Postgres (Supabase), and the History lists and searches those records: who made it, PNR,
+names, route, hotel and travel date. Records stay after the PDF is gone.
+
+The desktop window deletes the files in `inbox/` and `output/` 5 hours after they arrive.
 
 The Vercel project is connected to this repository: every push to `main` deploys to production,
 so push only finished, tested changes. Anything the website needs must be committed, because
@@ -106,6 +111,7 @@ Environment variables on Vercel:
 | `SESSION_SECRET` | Signs admin sign-in cookies and copy tokens, and encrypts the saved Claude key. Changing it signs everyone out. |
 | `BLOB_READ_WRITE_TOKEN` | The Blob store. |
 | `ANTHROPIC_API_KEY` | Optional. A Claude key for the server; admins can also save one in Settings. |
+| `DATABASE_URL` | Optional. The Supabase "Transaction pooler" connection string (port 6543), for the booking records. |
 
 Accounts are managed in the website's Settings by an admin. To create the first admin, or to unlock
 one, run:

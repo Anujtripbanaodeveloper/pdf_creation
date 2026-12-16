@@ -40,6 +40,10 @@ const OUTPUT = path.join(ROOT, 'output');
 const PREVIEWS = path.join(ROOT, 'work', 'previews');
 const TOKEN = crypto.randomBytes(24).toString('hex');
 const IDLE_MS = 2 * 60 * 1000;
+// Supplier files in inbox/ and copies in output/ are deleted 5 hours after they arrive (the user's
+// rule, 16 Dec 2026), when the window starts and every 10 minutes while it runs. Only files at the
+// top of those folders: output/samples keeps the made-up examples.
+const KEEP_HOURS = 5;
 const MAX_UPLOAD = 30 * 1024 * 1024;
 const PROFILE_FIELDS = ['name', 'address', 'phone', 'email', 'website', 'gstin', 'emergency', 'footer_note'];
 const PLACEHOLDER = { address: 'ADDRESS', phone: 'PHONE', email: 'EMAIL', website: 'WEBSITE', gstin: 'GSTIN', emergency: 'EMERGENCY' };
@@ -98,7 +102,36 @@ function status() {
     company: { ...company, details, logos: company.logos.map((l) => ({ ...l, url: `/logos/${encodeURIComponent(path.basename(l.file))}` })) },
     sample: company.gaps.length > 0,
     claude: { connected: Boolean(source), source, model: MODEL },
+    keepHours: KEEP_HOURS,
   };
+}
+
+/** Deletes the files in inbox/ and output/ that arrived more than 5 hours ago. */
+function sweepOldFiles() {
+  const limit = Date.now() - KEEP_HOURS * 60 * 60 * 1000;
+  let n = 0;
+  for (const dir of [INBOX, OUTPUT]) {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      if (!e.isFile()) continue;
+      const file = path.join(dir, e.name);
+      try {
+        const st = fs.statSync(file);
+        // When it arrived: a file copied in keeps its old date, so the later of created and changed.
+        if (Math.max(st.birthtimeMs, st.mtimeMs) > limit) continue;
+        fs.rmSync(file);
+        n += 1;
+      } catch {
+        // open in a PDF viewer: the next sweep deletes it
+      }
+    }
+  }
+  if (n) log('deleted after 5 hours:', n, n === 1 ? 'file' : 'files');
 }
 
 function saveCompany(body) {
@@ -455,6 +488,8 @@ async function main() {
     // not running yet
   }
   const { port } = await listen();
+  sweepOldFiles();
+  setInterval(sweepOldFiles, 10 * 60 * 1000).unref();
   fs.writeFileSync(STATE, JSON.stringify({ port, pid: process.pid }));
   log('started on port', port);
   console.log(`Customer Copy window: http://127.0.0.1:${port}/`);

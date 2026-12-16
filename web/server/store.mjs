@@ -5,12 +5,17 @@
  *   settings/<name>.json       company details (overriding config/profiles.json), the Claude key
  *   copies/<key>.json          one customer copy: the PDF, its booking data, options and REPORT
  *
+ * A copy is deleted 5 hours after it was made (the user's rule, 16 Dec 2026): it is refused from
+ * then on, and sweepExpired() deletes it. With a database (web/server/db.mjs, DATABASE_URL) each
+ * copy also has a booking record there, which stays when the PDF goes; the History lists those.
+ *
  * Reads skip the CDN cache (useCache: false), so a change is seen at once, and updates are
  * conditional on the ETag that was read, so two people saving at once cannot overwrite each
  * other. Hobby plans allow 2,000 uploads and listings a month, so each copy is one blob.
  */
 import crypto from 'node:crypto';
 import { put, get, list, del, BlobPreconditionFailedError } from '@vercel/blob';
+import { dbOn, recordCopy, forgetCopy, expiredKeys, markPdfDeleted, listRecords, importOld, importDone, logDbError, KEEP_PDF_HOURS } from './db.mjs';
 
 const PRIVATE = { access: 'private' };
 
@@ -128,28 +133,109 @@ export function parseCopyKey(key) {
   return { key: m[0], at: new Date(REV - Number(m[1])).toISOString(), by: m[3], file: `${m[4]}.pdf` };
 }
 
+export const KEEP_PDF_MS = KEEP_PDF_HOURS * 60 * 60 * 1000;
+/** True once a copy is more than 5 hours old: its PDF is no longer given out, and is deleted. */
+export const pdfExpired = (info) => Date.now() - Date.parse(info.at) > KEEP_PDF_MS;
+
 export async function saveCopy({ by, fileName, record, pdf }) {
   const base = fileName.replace(/\.pdf$/i, '').replace(/[^A-Za-z0-9_-]+/g, '-').slice(0, 160);
   const rand = crypto.randomBytes(6).toString('base64url').toLowerCase().replace(/[^a-z0-9]/g, 'x').slice(0, 6);
   const key = `copies/${String(REV - Date.now()).padStart(13, '0')}_${rand}_${by}_${base}.json`;
   await writeJson(key, { ...record, pdf: pdf.toString('base64') }, { create: true });
-  return parseCopyKey(key);
+  const info = parseCopyKey(key);
+  // The record is a help, not the copy: a database that is down never stops a copy being made.
+  if (dbOn()) await recordCopy(info, record).catch((e) => logDbError('record', e));
+  return info;
 }
 
-export async function listCopies({ cursor = undefined, limit = 50 } = {}) {
-  const page = await list({ prefix: 'copies/', limit, cursor });
-  const items = page.blobs.map((b) => parseCopyKey(b.pathname)).filter(Boolean);
+/** Every copy in the Blob store (one listing per 1,000 copies). */
+async function allBlobCopies() {
+  const out = [];
+  let cursor;
+  do {
+    const page = await list({ prefix: 'copies/', limit: 1000, cursor });
+    out.push(...page.blobs.map((b) => parseCopyKey(b.pathname)).filter(Boolean));
+    cursor = page.hasMore ? page.cursor : undefined;
+  } while (cursor);
+  return out;
+}
+
+const FILE_RE = /^(.*)_([^_]+)_(AIR|HOTEL|PKG)_(\d{2})([A-Za-z]{3})(\d{4})(?:-v\d+)?\.pdf$/;
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+/** What a copy's file name says (LASTNAME_PNR_AIR_20Dec2026.pdf), for copies made before the database. */
+function fileFacts(file) {
+  const m = FILE_RE.exec(file);
+  if (!m) return {};
+  const month = MONTHS.indexOf(m[5].toLowerCase()) + 1;
+  return {
+    lead_name: m[1].replace(/[-_]+/g, ' '),
+    reference: m[2] === 'NA' ? null : m[2],
+    booking_type: { AIR: 'AIR', HOTEL: 'HOTEL', PKG: 'PACKAGE' }[m[3]],
+    travel_date: month ? `${m[6]}-${String(month).padStart(2, '0')}-${m[4]}` : null,
+  };
+}
+
+let imported = false;
+
+/**
+ * The History, newest first. From the database when there is one (q searches every copy there);
+ * otherwise from the Blob store, where only copies younger than 5 hours are left.
+ */
+export async function listCopies({ cursor = undefined, limit = 50, q = '' } = {}) {
+  if (dbOn()) {
+    try {
+      if (!imported && !(await importDone())) await importOld(await allBlobCopies(), fileFacts);
+      imported = true;
+      return { ...(await listRecords({ cursor: cursor ?? null, limit, q })), records: true };
+    } catch (e) {
+      logDbError('history', e);
+    }
+  }
+  // The Blob store's own cursor is not a key: a page of records never continues here.
+  const page = await list({ prefix: 'copies/', limit, cursor: cursor && !cursor.startsWith('copies/') ? cursor : undefined });
+  const items = page.blobs.map((b) => parseCopyKey(b.pathname)).filter((c) => c && !pdfExpired(c));
   items.sort((a, b) => (a.key < b.key ? -1 : 1));
-  return { items, cursor: page.hasMore ? page.cursor : null };
+  return { items, cursor: page.hasMore ? page.cursor : null, records: false };
 }
 
 export async function getCopy(key) {
-  if (!parseCopyKey(key)) return null;
+  const info = parseCopyKey(key);
+  if (!info || pdfExpired(info)) return null;
   const r = await readJson(key);
   return r?.data ?? null;
 }
 
+/** Deleted on purpose (the Delete button, or "Update the copy"): the PDF and its record. */
 export async function deleteCopy(key) {
   if (!parseCopyKey(key)) return;
   await del(key);
+  if (dbOn()) await forgetCopy(key).catch((e) => logDbError('forget', e));
+}
+
+let lastSweep = 0;
+
+/**
+ * Deletes the PDFs of copies more than 5 hours old; their records stay. With a database this is one
+ * query, so it runs whenever the site is used (at most every 10 minutes). Listing the Blob store
+ * counts against its monthly allowance, so that happens only with all: true (the daily cleanup).
+ */
+export async function sweepExpired({ all = false } = {}) {
+  if (!all && Date.now() - lastSweep < 10 * 60 * 1000) return 0;
+  lastSweep = Date.now();
+  const keys = new Set();
+  if (dbOn()) {
+    try {
+      for (const k of await expiredKeys()) keys.add(k);
+    } catch (e) {
+      logDbError('sweep', e);
+    }
+  }
+  if (all) for (const c of await allBlobCopies()) if (pdfExpired(c)) keys.add(c.key);
+  const gone = [...keys];
+  if (!gone.length) return 0;
+  await del(gone);
+  if (dbOn()) await markPdfDeleted(gone).catch((e) => logDbError('mark', e));
+  console.log('[sweep]', JSON.stringify({ deleted: gone.length }));
+  return gone.length;
 }

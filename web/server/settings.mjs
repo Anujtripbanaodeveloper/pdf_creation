@@ -11,6 +11,7 @@ import { MODEL } from '../../app/readers/claude.mjs';
 import { derivedKey } from './auth.mjs';
 import { HttpError } from './http.mjs';
 import { getSettings, saveSettings } from './store.mjs';
+import { dbOn, KEEP_PDF_HOURS } from './db.mjs';
 
 export const PROFILE_FIELDS = Object.keys(PROFILE_TEXT);
 
@@ -87,5 +88,7 @@ export async function status(user = null) {
     company: { ...company, details, logos: company.logos.map((l) => ({ key: l.key, label: l.label, url: `/logos/${encodeURIComponent(String(l.file).split('/').pop())}` })) },
     sample: company.gaps.length > 0,
     claude: await claudeState(),
+    keepHours: KEEP_PDF_HOURS, // a copy's PDF is deleted after this long
+    records: dbOn(), // booking records in the database: the History searches all of them
   };
 }

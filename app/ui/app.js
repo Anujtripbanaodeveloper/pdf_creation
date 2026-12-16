@@ -34,7 +34,7 @@ const state = {
   keyWorks: null, // the result of the last "Check connection" (null = not checked here)
   view: null,
   users: [],
-  history: { items: [], cursor: null, loaded: false },
+  history: { items: [], cursor: null, loaded: false, records: false, q: '' },
 };
 
 class AppError extends Error {
@@ -1863,6 +1863,7 @@ function renderCopyPanel() {
   const pages = rep.pages ? ` · ${rep.pages} page${rep.pages > 1 ? 's' : ''}` : '';
   let where = '';
   if (WEB) where = r.fromHistory ? ` · made by ${r.byName ?? r.by}, ${fmtStamp(r.at)}` : r.replaced ? ' · saved in the History in place of the earlier one' : ' · saved in the History';
+  if (!r.fromHistory) where += WEB ? ` · the PDF is deleted ${state.status?.keepHours ?? 5} hours after it was made` : ` · deleted from the output folder after ${state.status?.keepHours ?? 5} hours`;
   $('#copyName').textContent = `${r.name}${pages}${where}`;
   let banner = '';
   if (failed) banner = alertBox('bad', h`<b>Do not send this copy.</b> The report below shows the problem. Fix the booking and make it again.`);
@@ -1972,10 +1973,16 @@ async function loadHistory(fresh) {
   try {
     const q = new URLSearchParams({ limit: '60' });
     if (!fresh && hst.cursor) q.set('cursor', hst.cursor);
+    // With booking records in the database the server searches every copy, not just those loaded.
+    const search = $('#historySearch').value.trim();
+    if (state.status?.records && search) q.set('q', search);
     const r = await get(`/api/history?${q}`);
+    if (fresh) hst.items = [];
     const seen = new Set(hst.items.map((x) => x.key));
     hst.items.push(...r.items.filter((x) => !seen.has(x.key)));
     hst.cursor = r.cursor;
+    hst.records = Boolean(r.records);
+    hst.q = r.records ? r.q ?? '' : '';
     hst.loaded = true;
     renderHistory();
   } catch (e) {
@@ -1987,31 +1994,39 @@ async function loadHistory(fresh) {
   }
 }
 
+const HISTORY_KIND = { AIR: 'Flight', AIR_ONEWAY: 'Flight', AIR_RETURN: 'Flight', AIR_MULTICITY: 'Flight', HOTEL: 'Hotel', PACKAGE: 'Package' };
+
 function renderHistory() {
   const hst = state.history;
   const q = $('#historySearch').value.trim().toLowerCase();
-  const items = q ? hst.items.filter((c) => `${c.file} ${c.by}`.toLowerCase().replace(/[_-]/g, ' ').includes(q)) : hst.items;
+  // Records were searched on the server already; without them, only the copies loaded are searched.
+  const local = q && !(hst.records && hst.q.toLowerCase() === q);
+  const items = local ? hst.items.filter((c) => [c.file, c.by, c.byName, c.names, c.ref, c.route, c.hotel, c.customer].join(' ').toLowerCase().replace(/[_-]/g, ' ').includes(q)) : hst.items;
   $('#historyMore').hidden = !hst.cursor;
-  if (!hst.items.length) {
+  if (!hst.items.length && !q) {
     put($('#historyTable'), h`<p class="empty">No copies yet. Every copy made on the website appears here.</p>`);
     return;
   }
   if (!items.length) {
-    put($('#historyTable'), h`<p class="empty">Nothing matches “${q}”${hst.cursor ? ' in the copies loaded so far. Show older copies to search further back.' : '.'}</p>`);
+    put($('#historyTable'), h`<p class="empty">Nothing matches “${q}”${local && hst.cursor ? ' in the copies loaded so far. Show older copies to search further back.' : '.'}</p>`);
     return;
   }
+  const hours = state.status?.keepHours ?? 5;
   const rows = items.map((c) => {
     const p = fileParts(c.file);
-    return h`<tr>
+    const gone = c.pdf === false || Date.now() - Date.parse(c.at) > hours * 3600 * 1000;
+    return h`<tr class="${gone ? 'pdf-gone' : ''}">
       <td class="when">${fmtStamp(c.at)}</td>
-      <td title="${c.file}"><b>${p ? p.name : c.file}</b></td>
-      <td class="mono">${p ? p.ref : '—'}</td>
-      <td>${p ? p.kind : '—'}</td>
-      <td>${p ? p.date : '—'}</td>
-      <td>${byLabel(c.by)}</td>
+      <td title="${c.names ?? c.file}"><b>${c.lead ?? (p ? p.name : c.file)}</b>${c.route || c.hotel ? h`<small class="sub">${[c.route, c.hotel].filter(Boolean).join(' · ')}</small>` : ''}</td>
+      <td class="mono">${c.ref ?? (p ? p.ref : '—')}</td>
+      <td>${HISTORY_KIND[c.type] ?? (p ? p.kind : '—')}</td>
+      <td>${c.travel ? fmtDate(c.travel) : p ? p.date : '—'}</td>
+      <td>${c.byName ?? byLabel(c.by)}</td>
       <td class="num actions">
-        <button class="btn ghost small" type="button" data-hopen="${c.key}">Open</button>
-        <a class="btn ghost small" href="${copyUrl(c, true)}" download="${c.file}">Download</a>
+        ${gone
+          ? h`<span class="gone-note" title="PDFs are deleted ${hours} hours after they are made">PDF deleted after ${hours} h</span>`
+          : h`<button class="btn ghost small" type="button" data-hopen="${c.key}">Open</button>
+        <a class="btn ghost small" href="${copyUrl(c, true)}" download="${c.file}">Download</a>`}
         ${c.canDelete ? h`<button class="btn ghost small danger" type="button" data-hdel="${c.key}" data-name="${c.file}">Delete</button>` : ''}
       </td>
     </tr>`;
@@ -2156,7 +2171,13 @@ function wire() {
   $('#loginBack').addEventListener('click', backToWork);
   $('#loginForm').addEventListener('submit', login);
   $('#historyBtn').addEventListener('click', () => okToLeave() && openHistory());
-  $('#historySearch').addEventListener('input', renderHistory);
+  let searchTimer = null;
+  $('#historySearch').addEventListener('input', () => {
+    renderHistory();
+    // With booking records, the server searches all of them once typing stops.
+    clearTimeout(searchTimer);
+    if (state.status?.records) searchTimer = setTimeout(() => loadHistory(true), 350);
+  });
   $('#historyRefresh').addEventListener('click', () => loadHistory(true));
   $('#historyMore').addEventListener('click', () => loadHistory(false));
   $('#historyTable').addEventListener('click', onHistoryClick);

@@ -21,9 +21,15 @@
       "excludeFiles": "{node_modules/**,web/**,assets/**,logos/**,samples/**,config/**,tools/**,app/ui/**,app/*.mjs,app/*.ico,app/readers/*.mjs,api/*.mjs,render.mjs,*.md,package.json,package-lock.json,vercel.json}"
     }
   },
+  "crons": [
+    {
+      "path": "/api/cleanup",
+      "schedule": "0 21 * * *"
+    }
+  ],
   "rewrites": [
     {
-      "source": "/api/:route(login|logout|status|password|users|account|company|key|key-check|read-claude|docx|check|history|copy|copy-delete)",
+      "source": "/api/:route(login|logout|status|password|users|account|company|key|key-check|read-claude|docx|check|history|copy|copy-delete|cleanup)",
       "destination": "/api/app?route=:route"
     }
   ],

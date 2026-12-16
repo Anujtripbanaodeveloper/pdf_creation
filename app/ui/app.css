@@ -657,6 +657,9 @@ body[data-view='work'] main { max-width: 1680px; padding-bottom: 14px; }
 .empty { margin: 0; padding: 28px 16px; text-align: center; color: var(--muted); }
 table.history td { vertical-align: middle; }
 .history .when { white-space: nowrap; color: var(--muted); font-size: 13px; }
+.history .sub { display: block; font-size: 12px; color: var(--muted); font-weight: 400; margin-top: 2px; }
+.history tr.pdf-gone td { color: var(--muted); }
+.history .gone-note { font-size: 12px; color: var(--muted); white-space: nowrap; margin-right: 6px; }
 td.actions { white-space: nowrap; }
 td.actions .btn + .btn { margin-left: 4px; }
 .role-pick { width: auto; padding: 5px 8px; font-size: 13px; }
