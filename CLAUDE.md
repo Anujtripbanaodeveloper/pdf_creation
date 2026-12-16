@@ -159,9 +159,16 @@ Customer Copy" runs `app/start.vbs`, which runs `node app/server.mjs --open`
 
 The same page as the window also runs as a website for the staff: https://bookntravel-customer-copy-xi.vercel.app
 (Vercel project `bookntravel-customer-copy`, team `anuj-fb82`, region `bom1` Mumbai; moved there
-on 16 Dec 2026 at the user's request, with its own Blob store and accounts). The user chose one
-sign-in per person and a History kept online. The PC window keeps working on its own; nothing on
-the PC uses the website.
+on 16 Dec 2026 at the user's request, with its own Blob store and accounts). The PC window keeps
+working on its own; nothing on the PC uses the website.
+
+- **No sign-in to make a copy** (user, 16 Dec 2026: "remove sign in", but "internally we need to
+  see who created it" and it "shouldn't be reflecting in customer copy"). Anyone with the link
+  makes copies. Each person types their name under **Made by** (the browser remembers it). The
+  name is saved with the copy in the History and never printed: it travels beside the print
+  options, and `buildRequest()` copies only those. The History, Settings and accounts stay behind
+  the admin sign-in (the **Admin** button), so customers' data is not public. The name is typed,
+  not checked: anyone can type any name.
 
 - **The code is on GitHub:** https://github.com/Anujtripbanaodeveloper/pdf_creation (branch `main`;
   it was public on 16 Dec 2026, and the user was advised to make it private). The Vercel project is
@@ -173,7 +180,8 @@ the PC uses the website.
 - **Parts.**
   - `web/build.mjs` copies `app/ui` into `web/dist` with `<meta name="mode" content="web">`; one
     `app.js` serves both modes.
-  - `api/app.mjs` (Node) answers sign-in, accounts, settings, Claude reading, checks and the History.
+  - `api/app.mjs` (Node) answers status, Claude reading and checks (open to all), and sign-in,
+    accounts, settings and the History (signed in).
     `vercel.json` rewrites `/api/<route>` to it.
   - `api/render.mjs` (Node) runs `renderJob()` with `@sparticuz/chromium` (render.mjs picks it on
     Vercel) and checks the PDF with `web/server/verify.mjs` (pdf.js), then saves the copy.
@@ -183,22 +191,27 @@ the PC uses the website.
     `store.mjs` (Vercel Blob), `settings.mjs`, `http.mjs`, `verify.mjs`.
 - **Storage.** There is no database, only one private Vercel Blob store: `users/<username>.json`,
   `settings/*.json` (company details over `config/profiles.json`; the Claude key encrypted with
-  AES-256-GCM), and `copies/<reverse time>_<random>_<user>_<file>.json` (the PDF, job, options and
-  REPORT; newest first). Copies hold passengers' personal data: never copy them off the store for tests.
+  AES-256-GCM), and `copies/<reverse time>_<random>_<maker>_<file>.json` (the PDF, job, options,
+  REPORT and `byName`, the name typed under Made by; `<maker>` is that name as `nameSlug()` writes
+  it; newest first). Copies hold passengers' personal data: never copy them off the store for tests.
 - **Environment variables** on Vercel: `SESSION_SECRET` (signs cookies, encrypts the Claude key;
   changing it signs everyone out and loses the saved key) and `BLOB_READ_WRITE_TOKEN`. Optional:
   `ANTHROPIC_API_KEY`. For `web/admin.mjs` or `web/dev.mjs`, pull the token with
   `npx vercel env pull <file> --environment development` into a folder **outside** the project,
   and delete the file afterwards. Never write `.env*` files in the project.
-- **Roles.** Admins add people, reset passwords, switch accounts off, edit company details and the
-  Claude key, and delete any copy. Staff make copies, see the whole History and delete only their
-  own. A new or reset account gets a temporary password and must choose its own at first sign-in.
+- **Roles.** Everyone, signed in or not, reads files, checks bookings and makes copies. Admins
+  also see the History, add people, reset passwords, switch accounts off, edit company details
+  and the Claude key, and delete any copy. A staff account sees the History but deletes nothing.
+  A new or reset account gets a temporary password and must choose its own at first sign-in.
   `web/admin.mjs` is for the first admin or a locked-out one. The owner account is `admin`.
-- **Security.** Every API call needs the session cookie and the `X-Requested-With: bnt` header, and
-  cross-site requests are refused. The page has a strict CSP with no inline styles or scripts, so
-  keep it that way in `app/ui`. Sign-out, password change and switch-off end sessions on the
-  server through the account's session number. `api/pdf.py` checks only the cookie's signature and
-  expiry. Logs carry no booking data.
+- **Security.** Every API call needs the `X-Requested-With: bnt` header, and cross-site requests
+  are refused. Open without a sign-in: `status`, `pdf`, `read-claude`, `check` and `render`. A copy
+  just made comes with a token (`copyToken()` in auth.mjs, HMAC, 24 hours). With it, that browser
+  opens the PDF (not the booking data), replaces the copy ("Update the copy") or deletes it.
+  Everything else needs the session cookie. Because Claude reading is open, anyone with the link
+  can spend the Claude key. The page has a strict CSP with no inline styles or scripts, so keep
+  it that way in `app/ui`. Sign-out, password change and switch-off end sessions on the server
+  through the account's session number. Logs carry no booking data.
 - **Limits.** Uploads are at most 4.4 MB (Vercel's 4.5 MB request limit); larger photos are
   shrunk in the browser first. A copy takes about 9 s on a cold start and 4–5 s after that.
 - **Private files stay off Vercel.** `.vercelignore` leaves out `inbox/`, `jobs/`, `output/`,

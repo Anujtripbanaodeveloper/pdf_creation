@@ -17,12 +17,13 @@
       <img class="brand-logo" src="/logos/bookntravel.png" alt="BookNtravel">
       <div class="app-name">Customer Copy</div>
       <div class="top-actions">
-        <button id="newCopyBtn" class="btn ghost signed-in" type="button">New copy</button>
+        <button id="newCopyBtn" class="btn ghost" type="button">New copy</button>
         <button id="historyBtn" class="btn ghost web-only signed-in" type="button">History</button>
         <button id="settingsBtn" class="btn ghost signed-in admin-only" type="button">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           Settings
         </button>
+        <button id="adminBtn" class="btn ghost web-only signed-out" type="button" title="For the History and Settings. Making a copy needs no sign-in.">Admin</button>
         <details class="user-menu web-only signed-in" id="userMenu">
           <summary class="btn ghost"><span id="userName"></span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
           <div class="menu" role="menu">
@@ -42,15 +43,16 @@
   <main>
     <div id="banners"></div>
 
-    <!-- Web: sign in -->
+    <!-- Web: the admins' sign-in (making a copy needs none) -->
     <section id="loginView" class="step" hidden>
       <form class="login-card" id="loginForm" autocomplete="on">
-        <h1>Sign in</h1>
-        <p class="lead">BookNtravel customer copies. Use the username and password your admin gave you.</p>
+        <h1>Admin sign-in</h1>
+        <p class="lead">For the History and Settings. Making a customer copy needs no sign-in.</p>
         <label class="field">Username<input id="loginUser" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
         <label class="field">Password<input id="loginPass" name="password" type="password" autocomplete="current-password" required></label>
         <div id="loginError"></div>
         <button class="btn primary big" type="submit" id="loginBtn">Sign in</button>
+        <button class="btn ghost big" type="button" id="loginBack">Back to making copies</button>
       </form>
     </section>
 
@@ -99,6 +101,11 @@
           <section class="card">
             <h3>Copy options</h3>
             <div class="body opts" id="optionsPanel">
+              <div class="web-only">
+                <h2>Made by <small>your name · kept in the History, not printed on the copy</small></h2>
+                <input id="madeBy" type="text" autocomplete="name" maxlength="60" placeholder="Your name">
+              </div>
+
               <h2>Logo</h2>
               <div id="logos" class="logo-pick"></div>
 
@@ -218,7 +225,7 @@
             <li class="local-only">When Claude reads a file, the file is sent to Anthropic. PDFs the built-in reader knows are still read on this PC, for free.</li>
             <li class="local-only">The key is kept only on this PC, in your Windows user folder.</li>
             <li class="web-only">When Claude reads a file, the file is sent to Anthropic. PDFs the built-in reader knows are read by it, for free.</li>
-            <li class="web-only">The key is kept encrypted on the server. Only admins can change it; everyone signed in can use it.</li>
+            <li class="web-only">The key is kept encrypted on the server. Only admins can change it; everyone using the website can use it.</li>
           </ul>
         </section>
       </div>

@@ -1,9 +1,10 @@
 /**
- * Sign-in for the web version: one account per person, passwords hashed with scrypt, and a signed
- * session cookie (HttpOnly, Secure, SameSite=Strict, 12 hours). The cookie carries the account's
- * session number, so changing a password, resetting it or switching an account off signs that
- * person out everywhere. SESSION_SECRET (an environment variable on Vercel) signs the cookie; the
- * Python reader (api/pdf.py) checks it the same way.
+ * Sign-in for the web version. Making a copy needs no sign-in (the user's choice, 16 Dec 2026):
+ * accounts are for the admins, who see the History and change the Settings. Passwords are hashed
+ * with scrypt, and the session is a signed cookie (HttpOnly, Secure, SameSite=Strict, 12 hours).
+ * The cookie carries the account's session number, so changing a password, resetting it or
+ * switching an account off signs that person out everywhere. SESSION_SECRET (an environment
+ * variable on Vercel) signs the cookie and the copy tokens.
  */
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
@@ -102,6 +103,37 @@ export async function requireUser(request, { mustChangeOk = false, admin = false
   if (admin && user.role !== 'admin') throw new HttpError(403, 'Only an admin can do this.');
   const renew = s.exp - Date.now() / 1000 < TTL_S / 2 ? sessionCookie(user) : null;
   return { user, renew };
+}
+
+/** The signed-in person, or { user: null } for everyone else: the website works without a sign-in. */
+export async function optionalUser(request) {
+  try {
+    return await requireUser(request, { mustChangeOk: true });
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 401) return { user: null, renew: null };
+    throw e;
+  }
+}
+
+// ---------------------------------------------------------------- copy tokens
+
+// The browser that made a copy gets a token for it, good for 24 hours: it shows the PDF, and
+// lets that browser replace the copy ("Update the copy") or delete it, with no sign-in. The rest
+// of the History stays for signed-in people.
+const COPY_TTL_S = 24 * 3600;
+const copySig = (key, exp) => crypto.createHmac('sha256', derivedKey('bnt-copy')).update(`${key}|${exp}`).digest();
+
+export function copyToken(key) {
+  const exp = Math.floor(Date.now() / 1000) + COPY_TTL_S;
+  return `${exp}.${copySig(key, exp).toString('base64url')}`;
+}
+
+export function copyTokenOk(key, token) {
+  const [exp, sig] = String(token ?? '').split('.');
+  if (!/^\d{9,12}$/.test(exp ?? '') || !sig || Number(exp) < Date.now() / 1000) return false;
+  const expected = copySig(key, exp);
+  const got = Buffer.from(sig, 'base64url');
+  return got.length === expected.length && crypto.timingSafeEqual(got, expected);
 }
 
 // ---------------------------------------------------------------- signing in

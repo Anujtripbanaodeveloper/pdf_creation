@@ -43,6 +43,7 @@ body {
 body:not([data-mode='web']) .web-only,
 body:not([data-mode='local']) .local-only,
 body:not(.is-signed-in) .signed-in,
+body.is-signed-in .signed-out,
 body:not(.is-admin) .admin-only { display: none !important; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 button, input, textarea, select { font: inherit; color: inherit; }
@@ -145,6 +146,7 @@ main { max-width: 1260px; margin: 0 auto; padding: 26px 28px 64px; }
 .btn.danger { color: #b42318; }
 .btn.small { padding: 5px 10px; font-size: 12.5px; }
 .btn.big { width: 100%; padding: 13px 16px; font-size: 15px; margin-top: 18px; }
+.btn.big + .btn.big { margin-top: 10px; }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .btn:focus-visible, .x:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 
@@ -369,6 +371,8 @@ table.fare tr.total td { font-weight: 700; border-top: 1px solid var(--line-stro
   font-weight: 700;
 }
 .panel h2:first-child, .opts h2:first-child { margin-top: 0; }
+/* The PC window hides "Made by" (website only), so Logo is the first heading there. */
+body:not([data-mode='web']) .opts > .web-only:first-child + h2 { margin-top: 0; }
 .panel h2 small, .opts h2 small { text-transform: none; letter-spacing: 0; font-weight: 500; margin-left: 4px; }
 .logo-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .logo-opt {

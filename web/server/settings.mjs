@@ -75,15 +75,15 @@ export async function claudeState() {
   return { connected: Boolean(source), source, model: MODEL };
 }
 
-/** What the page needs to know: the company (with what is still missing) and Claude. */
-export async function status(user) {
+/** What the page needs to know: the company (with what is still missing), Claude, and who is signed in (user null: nobody). */
+export async function status(user = null) {
   const profiles = await effectiveProfiles();
   const company = companyStatus(null, profiles);
   const p = profiles[company.key];
   const details = Object.fromEntries(PROFILE_FIELDS.map((f) => [f, typeof p[f] === 'string' && !p[f].includes('{{') ? p[f] : '']));
   return {
     mode: 'web',
-    user: { username: user.username, name: user.name, role: user.role, mustChange: Boolean(user.mustChange) },
+    user: user ? { username: user.username, name: user.name, role: user.role, mustChange: Boolean(user.mustChange) } : null,
     company: { ...company, details, logos: company.logos.map((l) => ({ key: l.key, label: l.label, url: `/logos/${encodeURIComponent(String(l.file).split('/').pop())}` })) },
     sample: company.gaps.length > 0,
     claude: await claudeState(),

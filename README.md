@@ -11,7 +11,7 @@ There are three ways to use it:
 | | What it is | Start it with |
 | --- | --- | --- |
 | **Window** | A local app on the office PC: drop a PDF, check and edit the booking, make the copy | the desktop shortcut, or `npm start` |
-| **Website** | The same page for staff, with one sign-in per person and an online History (Vercel) | a push to `main` (Vercel deploys it), or `npx vercel deploy --prod` |
+| **Website** | The same page for staff: no sign-in to make a copy; each copy records who made it (not printed) in an online History that admins see (Vercel) | a push to `main` (Vercel deploys it), or `npx vercel deploy --prod` |
 | **Command line** | One job file in, one PDF and a REPORT out | `node render.mjs <job.json>` |
 
 ## How a copy is made
@@ -85,7 +85,8 @@ node render.mjs samples/demo_hotel_onhold.json --sample --out output/samples
 ## The website
 
 `web/build.mjs` builds the page from `app/ui`. The Vercel functions in `api/` handle:
-- sign-in and accounts;
+- making copies without a sign-in, with the maker's name kept in the History (never printed);
+- the admins' sign-in and accounts;
 - reading PDFs (`api/pdf.py`, the same built-in readers);
 - making copies (`api/render.mjs`, with `@sparticuz/chromium`).
 
@@ -99,7 +100,7 @@ Environment variables on Vercel:
 
 | Variable | Purpose |
 | --- | --- |
-| `SESSION_SECRET` | Signs sign-in cookies and encrypts the saved Claude key. Changing it signs everyone out. |
+| `SESSION_SECRET` | Signs admin sign-in cookies and copy tokens, and encrypts the saved Claude key. Changing it signs everyone out. |
 | `BLOB_READ_WRITE_TOKEN` | The Blob store. |
 | `ANTHROPIC_API_KEY` | Optional. A Claude key for the server; admins can also save one in Settings. |
 

@@ -3,9 +3,10 @@
  * The Customer Copy page. The same page runs in two places:
  * - the PC window (mode "local", served by app/server.mjs): every request carries the token the
  *   server wrote into the page;
- * - the website (mode "web", built by web/build.mjs for Vercel): each person signs in. The
- *   session is an HttpOnly cookie, every request carries the X-Requested-With header the server
- *   checks, and the copies made are kept in an online history.
+ * - the website (mode "web", built by web/build.mjs for Vercel): anyone with the link makes
+ *   copies without signing in, typing their name under "Made by" (kept in the History, never
+ *   printed). Admins sign in for the History and Settings: the session is an HttpOnly cookie.
+ *   Every request carries the X-Requested-With header the server checks.
  */
 const MODE = document.querySelector('meta[name="mode"]')?.content === 'web' ? 'web' : 'local';
 const WEB = MODE === 'web';
@@ -268,8 +269,31 @@ function applyStatus() {
   if (user) {
     $('#userName').textContent = user.name || user.username;
     $('#userWho').textContent = `Signed in as ${user.username} · ${user.role === 'admin' ? 'Admin' : 'Staff'}`;
+    if (!madeBy()) $('#madeBy').value = user.name || '';
   }
   renderStatus();
+}
+
+// ---------------------------------------------------------------- web: "Made by"
+
+// The name of the person making copies, kept in this browser. It goes into the History with each
+// copy and never onto the copy itself (api/render.mjs keeps it out of the print options).
+const MADE_BY_KEY = 'bnt.madeBy';
+const madeBy = () => $('#madeBy').value.replace(/\s+/g, ' ').trim();
+function loadMadeBy() {
+  try {
+    $('#madeBy').value = localStorage.getItem(MADE_BY_KEY) ?? '';
+  } catch {
+    // storage switched off: the name is typed each time
+  }
+}
+function saveMadeBy() {
+  try {
+    if (madeBy()) localStorage.setItem(MADE_BY_KEY, madeBy());
+    else localStorage.removeItem(MADE_BY_KEY);
+  } catch {
+    // storage switched off
+  }
 }
 
 function renderStatus() {
@@ -402,7 +426,18 @@ async function removeKey() {
   }
 }
 
-// ---------------------------------------------------------------- web: signing in
+// ---------------------------------------------------------------- web: the admins' sign-in
+
+/** The sign-in screen: only for the History and Settings, so it opens from the Admin button. */
+function showLogin(message = null) {
+  $('#userMenu').open = false;
+  show('login');
+  put($('#loginError'), message ? alertBox('info', message) : '');
+  $('#loginUser').focus();
+}
+
+/** Back from the sign-in screen to the booking on screen, or to a new copy. */
+const backToWork = () => (state.doc ? show('work') : startNew());
 
 async function login(e) {
   e.preventDefault();
@@ -415,8 +450,10 @@ async function login(e) {
     state.status = await api('/api/login', { username, password });
     $('#loginPass').value = '';
     applyStatus();
-    startNew();
-    if (state.status.user.mustChange) openPassword(true, password);
+    if (state.status.user.mustChange) {
+      backToWork();
+      openPassword(true, password);
+    } else openHistory();
   } catch (err) {
     put($('#loginError'), alertBox('bad', err.message));
   } finally {
@@ -435,23 +472,23 @@ async function signOut() {
   signedOut(null);
 }
 
-/** Back to the sign-in screen, forgetting everything of the last person. */
+/**
+ * Signed out: forget the account's History and the booking on screen (it may have come from the
+ * History), and go on without a sign-in. message: the session ended on its own, so the sign-in
+ * screen shows it.
+ */
 function signedOut(message) {
   forcedPassword = false;
   for (const d of $$('dialog[open]')) d.close();
   $('#userMenu').open = false;
-  state.status = null;
+  if (state.status) state.status.user = null;
   state.users = [];
   state.history = { items: [], cursor: null, loaded: false };
   state.keyWorks = null;
-  resetWork();
-  put($('#banners'), '');
   put($('#historyTable'), '');
-  put($('#logos'), '');
-  document.body.classList.remove('is-signed-in', 'is-admin');
-  show('login');
-  put($('#loginError'), message ? alertBox('info', message) : '');
-  $('#loginUser').focus();
+  if (state.status) applyStatus();
+  startNew();
+  if (message) showLogin(message);
 }
 
 let forcedPassword = false;
@@ -1565,6 +1602,7 @@ function updateMake() {
   $('#customPreview').textContent = preview;
   let why = '';
   if (state.doc.problems?.length) why = 'Fix the problems marked × at the top first.';
+  else if (WEB && madeBy().length < 2) why = 'Type your name under “Made by”. It is kept in the History, not printed on the copy.';
   else if (o.price === 'CUSTOM' && !(amount > 0)) why = 'Enter the amount the customer paid.';
   else if (o.price === 'CUSTOM' && gst !== null && !(gst >= 0)) why = 'GST must be an amount, or left empty.';
   const made = Boolean(state.result);
@@ -1575,7 +1613,7 @@ function updateMake() {
   btn.classList.toggle('primary', !made || stale);
   btn.classList.toggle('ghost', made && !stale);
   const sampleText = isAdmin() ? 'Marked SAMPLE until the company details are filled in (Settings).' : 'Marked SAMPLE until an admin fills in the company details.';
-  $('#makeHint').textContent = why || (state.status?.sample ? sampleText : WEB ? 'Saved in the History, where everyone signed in can see it.' : '');
+  $('#makeHint').textContent = why || (state.status?.sample ? sampleText : WEB ? 'Saved in the History with your name. Admins see the History.' : '');
   put($('#copyStale'), stale ? alertBox('warn', 'You changed the booking or the options after this copy was made.', h`<button class="btn primary small" type="button" data-make>Update the copy</button>`) : '');
 }
 
@@ -1591,22 +1629,18 @@ async function makeCopy() {
     }
   }
   busy('Making the customer copy…', WEB ? 'Still working. The first copy after a quiet spell takes a little longer.' : null);
-  // Made again on this screen: the new copy replaces the one made a moment ago in the History.
-  const before = WEB && state.result && !state.result.fromHistory && state.result.canDelete ? state.result.key : null;
   try {
     const fp = fingerprint();
     const body = { job: state.job, request: options() };
-    if (WEB) Object.assign(body, { file: state.doc.file, reader: state.doc.reader });
-    else body.id = state.doc.id;
+    if (WEB) {
+      // madeBy goes beside the print options, never in them: it is for the History only.
+      Object.assign(body, { file: state.doc.file, reader: state.doc.reader, madeBy: madeBy() });
+      saveMadeBy();
+      // Made again on this screen: the new copy replaces the one made a moment ago in the History.
+      const r0 = state.result;
+      if (r0 && !r0.fromHistory && r0.t) body.replace = { key: r0.key, t: r0.t };
+    } else body.id = state.doc.id;
     const r = await api('/api/render', body);
-    if (before && r.key && r.key !== before) {
-      try {
-        await api('/api/copy-delete', { key: before });
-        r.replaced = true;
-      } catch {
-        // the earlier copy stays in the History
-      }
-    }
     state.result = r;
     state.madeFp = fp;
     state.cleanFp = fp;
@@ -1685,7 +1719,8 @@ async function applyJson() {
 
 // ---------------------------------------------------------------- the copy (right-hand side)
 
-const copyUrl = (key, download = false) => `/api/copy?key=${encodeURIComponent(key)}&what=pdf${download ? '&download=1' : ''}`;
+// t: the token of a copy this browser made (no sign-in needed); a copy from the History has none.
+const copyUrl = (r, download = false) => `/api/copy?key=${encodeURIComponent(r.key)}&what=pdf${r.t ? `&t=${encodeURIComponent(r.t)}` : ''}${download ? '&download=1' : ''}`;
 
 function renderCopy() {
   const r = state.result;
@@ -1719,7 +1754,7 @@ function renderCopy() {
       : h`<b>This is a SAMPLE</b>, watermarked and not for customers. An admin must fill in the company details first.`, settingsButton('Open Settings'));
   }
   put($('#copyBanner'), banner);
-  const src = WEB ? copyUrl(r.key) : r.pdf;
+  const src = WEB ? copyUrl(r) : r.pdf;
   if (src) put($('#pages'), h`<iframe class="pdf-frame" src="${src}#view=FitH" title="The customer copy"></iframe>`);
   else {
     put($('#pages'), list(r.previews).length
@@ -1727,9 +1762,9 @@ function renderCopy() {
       : alertBox('info', 'No preview. Open the PDF to look at it.'));
   }
   if (WEB) {
-    $('#downloadPdf').href = copyUrl(r.key, true);
+    $('#downloadPdf').href = copyUrl(r, true);
     $('#downloadPdf').setAttribute('download', r.name);
-    $('#newTabPdf').href = copyUrl(r.key);
+    $('#newTabPdf').href = copyUrl(r);
   }
 
   const listOf = (items, empty) => (items.length ? h`<ul>${items.map((x) => h`<li><span class="t dot">•</span><span>${x}</span></li>`)}</ul>` : h`<p class="none">${empty}</p>`);
@@ -1767,7 +1802,7 @@ async function deleteCurrentCopy() {
   const r = state.result;
   if (!r?.key || !window.confirm(`Delete ${r.name} from the History? This cannot be undone.`)) return;
   try {
-    await api('/api/copy-delete', { key: r.key });
+    await api('/api/copy-delete', { key: r.key, t: r.t });
     state.history.items = state.history.items.filter((x) => x.key !== r.key);
     toast('Copy deleted.');
     state.result = null;
@@ -1788,6 +1823,9 @@ async function deleteCurrentCopy() {
 
 const FILE_RE = /^(.*)_([^_]+)_(AIR|HOTEL|PKG)_(\d{2}[A-Za-z]{3}\d{4}|NODATE)(?:-v\d+)?\.pdf$/;
 const KIND_TEXT = { AIR: 'Flight', HOTEL: 'Hotel', PKG: 'Package' };
+
+/** Who made a copy, from its name in the store: "priya-sharma" → "Priya Sharma". */
+const byLabel = (by) => String(by ?? '').replace(/-+/g, ' ').replace(/\b[a-z]/g, (x) => x.toUpperCase());
 
 /** LASTNAME_PNR_AIR_15Dec2026.pdf → its parts, for the table. */
 function fileParts(file) {
@@ -1834,7 +1872,7 @@ async function loadHistory(fresh) {
 function renderHistory() {
   const hst = state.history;
   const q = $('#historySearch').value.trim().toLowerCase();
-  const items = q ? hst.items.filter((c) => `${c.file} ${c.by}`.toLowerCase().replace(/_/g, ' ').includes(q)) : hst.items;
+  const items = q ? hst.items.filter((c) => `${c.file} ${c.by}`.toLowerCase().replace(/[_-]/g, ' ').includes(q)) : hst.items;
   $('#historyMore').hidden = !hst.cursor;
   if (!hst.items.length) {
     put($('#historyTable'), h`<p class="empty">No copies yet. Every copy made on the website appears here.</p>`);
@@ -1852,10 +1890,10 @@ function renderHistory() {
       <td class="mono">${p ? p.ref : '—'}</td>
       <td>${p ? p.kind : '—'}</td>
       <td>${p ? p.date : '—'}</td>
-      <td>${c.by}</td>
+      <td>${byLabel(c.by)}</td>
       <td class="num actions">
         <button class="btn ghost small" type="button" data-hopen="${c.key}">Open</button>
-        <a class="btn ghost small" href="${copyUrl(c.key, true)}" download="${c.file}">Download</a>
+        <a class="btn ghost small" href="${copyUrl(c, true)}" download="${c.file}">Download</a>
         ${c.canDelete ? h`<button class="btn ghost small danger" type="button" data-hdel="${c.key}" data-name="${c.file}">Delete</button>` : ''}
       </td>
     </tr>`;
@@ -1967,6 +2005,9 @@ function wire() {
   $('#showFolder').addEventListener('click', () => openOutput('folder'));
 
   // The website only.
+  $('#madeBy').addEventListener('change', saveMadeBy);
+  $('#adminBtn').addEventListener('click', () => okToLeave() && showLogin());
+  $('#loginBack').addEventListener('click', backToWork);
   $('#loginForm').addEventListener('submit', login);
   $('#historyBtn').addEventListener('click', () => okToLeave() && openHistory());
   $('#historySearch').addEventListener('input', renderHistory);
@@ -2003,15 +2044,14 @@ async function start() {
     }
     return;
   }
+  // No sign-in to make a copy: straight to the file, with the name this browser remembers.
+  loadMadeBy();
+  show('start');
   try {
-    await loadStatus(); // not signed in: api() shows the sign-in screen
-    startNew();
-    if (state.status.user.mustChange) openPassword(true);
+    await loadStatus();
+    if (state.status.user?.mustChange) openPassword(true);
   } catch (e) {
-    if (!e.handled) {
-      show('login');
-      put($('#loginError'), alertBox('bad', e.message));
-    }
+    if (!e.handled) put($('#readError'), alertBox('bad', e.message));
   }
 }
 

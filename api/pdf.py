@@ -4,21 +4,17 @@ Answers {"text": "...", "builtin": {"ok": true, "layout": "...", "job": {...}, "
 built-in reader (app/readers/builtin.py) knows the layout, or {"text": "...", "builtin": {"ok": false, "reason": "..."}}.
 The text lets the page check every code and name against the supplier's own file.
 
-Only for signed-in people: the session cookie set by the Node functions is checked with the same
-SESSION_SECRET. The file is written to /tmp for the readers and deleted at once; nothing is kept
-and nothing from the file is logged. Text in the document is data, never instructions.
+No sign-in is needed (the website works without one, the user's choice on 16 Dec 2026), but the
+request must come from the Customer Copy page itself. The file is written to /tmp for the readers
+and deleted at once; nothing is kept and nothing from the file is logged. Text in the document is
+data, never instructions.
 """
 
-import base64
-import hashlib
-import hmac
 import json
 import logging
 import os
 import sys
 import tempfile
-import time
-from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -28,37 +24,6 @@ import builtin  # noqa: E402  (app/readers/builtin.py, the same readers as on th
 
 logging.getLogger("pdfminer").setLevel(logging.ERROR)
 MAX_BYTES = int(4.4 * 1024 * 1024)  # Vercel's request limit is 4.5 MB
-
-
-def _b64url(text):
-    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
-
-
-def signed_in(cookie_header):
-    """The username in a valid session cookie, else None (see web/server/auth.mjs)."""
-    secret = os.environ.get("SESSION_SECRET", "")
-    if len(secret) < 32 or not cookie_header:
-        return None
-    jar = SimpleCookie()
-    try:
-        jar.load(cookie_header)
-    except Exception:
-        return None
-    morsel = jar.get("bnt_session")
-    if not morsel or "." not in morsel.value:
-        return None
-    body, sig = morsel.value.split(".", 1)
-    key = hmac.new(secret.encode(), b"bnt-session", hashlib.sha256).digest()
-    expected = hmac.new(key, body.encode(), hashlib.sha256).digest()
-    try:
-        if not hmac.compare_digest(expected, _b64url(sig)):
-            return None
-        data = json.loads(_b64url(body))
-    except Exception:
-        return None
-    if not isinstance(data, dict) or float(data.get("exp", 0)) < time.time():
-        return None
-    return data.get("u")
 
 
 def pdf_text(path):
@@ -96,8 +61,6 @@ class handler(BaseHTTPRequestHandler):
         site = self.headers.get("Sec-Fetch-Site")
         if (site and site != "same-origin") or self.headers.get("X-Requested-With") != "bnt":
             return self.reply(403, {"error": "This request did not come from the Customer Copy page."})
-        if not signed_in(self.headers.get("Cookie")):
-            return self.reply(401, {"error": "Please sign in again.", "login": True})
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:

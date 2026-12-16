@@ -108,11 +108,19 @@ export async function saveSettings(name, data) {
 
 // ---------------------------------------------------------------- copies
 
-// copies/<13-digit reverse time>_<6 random>_<username>_<file name without .pdf>.json
+// copies/<13-digit reverse time>_<6 random>_<maker>_<file name without .pdf>.json
 // The reverse time makes the store's name order newest first; the name carries what the
-// history list shows, so listing needs no extra reads.
+// history list shows, so listing needs no extra reads. <maker> is the name typed under
+// "Made by", as nameSlug() writes it; the copy itself keeps the name as typed.
 const COPY_KEY = /^copies\/(\d{13})_([a-z0-9]{6})_([a-z0-9][a-z0-9.-]{1,31})_([A-Za-z0-9_-]{1,160})\.json$/;
 const REV = 9_999_999_999_999;
+
+/** "Priya Sharma" → "priya-sharma", for a copy's name in the store; "guest" when nothing is left. */
+export function nameSlug(name) {
+  const s = String(name ?? '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 32).replace(/-+$/, '');
+  return USERNAME.test(s) ? s : 'guest';
+}
 
 export function parseCopyKey(key) {
   const m = COPY_KEY.exec(String(key ?? ''));

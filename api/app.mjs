@@ -2,14 +2,16 @@
  * The web version's API, except making the PDF (api/render.mjs) and reading a PDF's text
  * (api/pdf.py). vercel.json sends /api/<route> here as /api/app?route=<route>.
  *
- * Every route but status and login needs a signed-in person (web/server/auth.mjs); changes need
- * an admin where noted. Nothing here logs booking data.
+ * Making a copy needs no sign-in (the user's choice, 16 Dec 2026): status, reading with Claude and
+ * the checks are open to everyone, and the copy a browser just made opens with its token. The
+ * History, accounts and Settings need a signed-in person (web/server/auth.mjs), changes an admin.
+ * Nothing here logs booking data.
  */
 import { ROOT } from '../render.mjs';
 import { checkConnection, readWithClaude } from '../app/readers/claude.mjs';
 import { validateJob, crossCheck } from '../app/readers/check.mjs';
 import { HttpError, json, bytes, sameSite, readJson, readBody, guarded } from '../web/server/http.mjs';
-import { requireUser, signIn, sessionCookie, clearCookie, newAccount, hashPassword, checkPassword, passwordProblem, tempPassword, publicUser } from '../web/server/auth.mjs';
+import { requireUser, optionalUser, copyTokenOk, signIn, sessionCookie, clearCookie, newAccount, hashPassword, checkPassword, passwordProblem, tempPassword, publicUser } from '../web/server/auth.mjs';
 import { getUser, saveUser, deleteUser, listUsers, listCopies, getCopy, deleteCopy, parseCopyKey, USERNAME, StoreConflict } from '../web/server/store.mjs';
 import { status, saveCompany, claudeKey, saveClaudeKey, claudeState } from '../web/server/settings.mjs';
 
@@ -109,12 +111,15 @@ async function readClaude(request) {
 
 // ---------------------------------------------------------------- history
 
-const canDelete = (user, copy) => user.role === 'admin' || copy.by === user.username;
+// Admins delete any copy; the browser that made one deletes it with its token.
+const canDelete = (user) => user?.role === 'admin';
 
+/** user: the signed-in person, or null when the copy's token was given (the PDF only). */
 async function copyFile(user, url) {
   const key = url.searchParams.get('key');
   const info = parseCopyKey(key);
   if (!info) throw new HttpError(404, 'No such copy.');
+  if (!user && url.searchParams.get('what') !== 'pdf') throw new HttpError(401, 'Please sign in.', { login: true });
   const copy = await getCopy(key);
   if (!copy) throw new HttpError(404, 'This copy has been deleted.');
   if (url.searchParams.get('what') === 'pdf') {
@@ -129,7 +134,7 @@ async function copyFile(user, url) {
     });
   }
   const { pdf, ...meta } = copy;
-  return json({ ...meta, key: info.key, at: info.at, by: info.by, file: info.file, canDelete: canDelete(user, info) });
+  return json({ ...meta, key: info.key, at: info.at, by: info.by, file: info.file, canDelete: canDelete(user) });
 }
 
 // ---------------------------------------------------------------- routes
@@ -157,11 +162,36 @@ async function route(request) {
     return withCookie(json({ ok: true }), clearCookie);
   }
 
-  // Everything below needs a signed-in person.
+  // Open to everyone: no sign-in is needed to make a copy.
   if (name === 'status' && method === 'GET') {
-    const { user, renew } = await requireUser(request, { mustChangeOk: true });
+    const { user, renew } = await optionalUser(request);
     return withCookie(json(await status(user)), renew);
   }
+  if (name === 'read-claude' && method === 'POST') return json(await readClaude(request));
+  if (name === 'check' && method === 'POST') {
+    // The supplier text comes from the page, which got it from api/pdf.py: a help for the
+    // person checking, not a security check.
+    const body = await readJson(request, 4 * 1024 * 1024);
+    return json({ problems: validateJob(body.job), check: crossCheck(body.job, String(body.text ?? '')) });
+  }
+  // The copy a browser just made, with the token api/render.mjs gave it.
+  const tokenKey = parseCopyKey(url.searchParams.get('key'))?.key;
+  if (name === 'copy' && method === 'GET' && tokenKey && copyTokenOk(tokenKey, url.searchParams.get('t'))) return copyFile(null, url);
+  if (name === 'copy-delete' && method === 'POST') {
+    const body = await readJson(request);
+    const info = parseCopyKey(body.key);
+    if (!info) throw new HttpError(404, 'No such copy.');
+    if (copyTokenOk(info.key, body.t)) {
+      await deleteCopy(info.key);
+      return json({ ok: true });
+    }
+    const { user, renew } = await requireUser(request);
+    if (!canDelete(user)) throw new HttpError(403, 'Only an admin, or the browser that made it, can delete this copy.');
+    await deleteCopy(info.key);
+    return withCookie(json({ ok: true }), renew);
+  }
+
+  // Everything below needs a signed-in person.
   if (name === 'password' && method === 'POST') {
     const { user } = await requireUser(request, { mustChangeOk: true });
     const saved = await changePassword(user, await readJson(request));
@@ -192,33 +222,15 @@ async function route(request) {
     case 'POST key-check':
       response = json((await claudeState()).connected ? await checkConnection(await claudeKey()) : { ok: false, message: 'No API key is saved.' });
       break;
-    case 'POST read-claude':
-      response = json(await readClaude(request));
-      break;
-    case 'POST check': {
-      // The supplier text comes from the page, which got it from api/pdf.py: a help for the
-      // person checking, not a security check.
-      const body = await readJson(request, 4 * 1024 * 1024);
-      response = json({ problems: validateJob(body.job), check: crossCheck(body.job, String(body.text ?? '')) });
-      break;
-    }
     case 'GET history': {
       const limit = Math.min(200, Math.max(10, Number(url.searchParams.get('limit')) || 60));
       const page = await listCopies({ cursor: url.searchParams.get('cursor') || undefined, limit });
-      response = json({ items: page.items.map((c) => ({ ...c, canDelete: canDelete(user, c) })), cursor: page.cursor });
+      response = json({ items: page.items.map((c) => ({ ...c, canDelete: canDelete(user) })), cursor: page.cursor });
       break;
     }
     case 'GET copy':
       response = await copyFile(user, url);
       break;
-    case 'POST copy-delete': {
-      const info = parseCopyKey((await readJson(request)).key);
-      if (!info) throw new HttpError(404, 'No such copy.');
-      if (!canDelete(user, info)) throw new HttpError(403, 'Only an admin or the person who made it can delete this copy.');
-      await deleteCopy(info.key);
-      response = json({ ok: true });
-      break;
-    }
     default:
       throw new HttpError(404, 'Not found.');
   }
