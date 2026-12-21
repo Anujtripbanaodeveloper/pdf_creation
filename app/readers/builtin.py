@@ -16,6 +16,7 @@ import base64
 import io
 import json
 import logging
+import math
 import os
 import sys
 
@@ -61,7 +62,8 @@ def pdf_layout(path, max_pages=MAX_LAYOUT_PAGES):
 
     [{"w", "h", "boxes": [[x0, y0, x1, y1, word], ...]}, ...], y from the top of the page. The words come
     from pdfium's characters with their full (font) boxes, not the ink: some suppliers' files place every
-    letter on its own, and only the full boxes tell a gap between letters from a space.
+    letter on its own, and only the full boxes tell a gap between letters from a space. Slanted text
+    is a watermark across the page, and its letters would land in the lines it crosses: it is left out.
     """
     doc = pypdfium2.PdfDocument(path)
     pages = []
@@ -77,6 +79,8 @@ def pdf_layout(path, max_pages=MAX_LAYOUT_PAGES):
                 ch = "-" if code in (0x02, 0xFFFE) else chr(code) if code else ""
                 if not ch.strip():
                     cur = None
+                    continue
+                if abs(math.sin(2 * raw.FPDFText_GetCharAngle(tp.raw, k))) > 0.2:
                     continue
                 left, bottom, right, top = tp.get_charbox(k, loose=True)
                 y0, y1 = h - top, h - bottom

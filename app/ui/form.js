@@ -427,6 +427,7 @@ export function openForm() {
   for (const s of flightsOf(state.job.air)) s.id ??= nextFlightId();
   $('#form').replaceChildren(); // nothing stays open from the last booking
   drawForm();
+  for (const d of $$('#form details')) d.open = Boolean($('.f.need, .f.doubt', d)); // a field to look at is never hidden
 }
 
 export function wireForm() {

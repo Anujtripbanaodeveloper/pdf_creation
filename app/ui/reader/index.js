@@ -48,6 +48,7 @@ export function read({ pages = [], text: typed = '' }, { supplierNames = [], sou
     if (long(hotel?.confirmation_no)) mark(['hotels', 0, 'confirmation_no'], DIGITS);
     // Or an amount. A total that its lines add up to is right.
     if (fare && !fare.lines.length) mark(['source_price', 'total'], AMOUNTS);
+    if (hotel?.payment.pay_at_hotel.length) mark(['hotels', 0, 'payment', 'pay_at_hotel', 0, 'amount'], AMOUNTS);
     const rules = [[['air', 'rules'], air?.air.rules], [['hotels', 0, 'policies'], hotel?.policies]];
     for (const [at, said] of rules) for (const key of ['cancellation', 'change']) if (/\d,\d|₹|\bINR|\bRs/.test(said?.[key])) mark([...at, key], AMOUNTS);
   }

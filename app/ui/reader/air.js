@@ -229,17 +229,17 @@ function describeEnds(rows, block, seg, h) {
         const near = owner(cell.x1 - cell.x0 > 20 * h ? cell.x0 + ((cell.x1 - cell.x0) * t.index) / cell.t.length : (cell.x0 + middle) / 2, rows[k].cy);
         if (near.d < 9) seg[near.side].terminal ??= /^\d/.test(value) ? `T${value}` : value;
       }
-      const name = /([A-Z][A-Za-z.'-]*(?: [A-Z][A-Za-z.'-]*)* Airport)\b/.exec(cell.t)?.[1]
-        ?? (/^Airport\b/.test(cell.t) ? overAirport(rows[k - 1], cell, h) : null);
+      const rest = /^(?:(?:International|Domestic|Int'?l\.?) )?Airport\b/.exec(cell.t)?.[0];
+      const name = rest ? overAirport(rows[k - 1], cell, h, rest) : /([A-Z][A-Za-z.'-]*(?: [A-Z][A-Za-z.'-]*)* Airport)\b/.exec(cell.t)?.[1];
       if (name && !/terminal/i.test(name)) seg[owner(middle, rows[k].cy).side].airport ??= name;
     }
   }
 }
 
-/** "Kempegowda International" / "Airport Bengaluru Terminal": the name's first line. */
-function overAirport(row, cell, h) {
-  const above = row?.cells.find((c) => Math.abs(c.x0 - cell.x0) < 0.5 * h && /^[A-Z][A-Za-z.' -]+$/.test(c.t));
-  return above ? `${above.t} Airport` : null;
+/** "Kempegowda International" / "Airport Bengaluru Terminal", "Chhatrapati Shivaji Maharaj" / "International Airport": both lines. */
+function overAirport(row, cell, h, rest) {
+  const above = row?.cells.find((c) => Math.min(Math.abs(c.x0 - cell.x0), Math.abs(c.x1 - cell.x1)) < 0.5 * h && /^[A-Z][A-Za-z.' -]+$/.test(c.t));
+  return above ? `${above.t} ${rest}` : null;
 }
 
 // ---------------------------------------------------------------- GDS lines
@@ -454,7 +454,12 @@ function surestCodes(found) {
   return out;
 }
 
-/** The air part of the booking, or null when the document has no flight. mark(path, note) flags doubts. */
+/** "Non-refundable" only where the ticket says it of the fare: not "may be non-refundable", nor of a fee or a no-show. */
+function refundableIn(rows) {
+  const said = rows.some((r) => /\bnon[\s-]?refundable\b/i.test(r.text) && !/\b(?:may|might|could|if|unless|partial(?:ly)?|no[\s-]?shows?|fees?|charges?|seats?|meals?|add[\s-]?ons?|deposit)\b/i.test(r.text));
+  return said ? 'Non-refundable' : null;
+}
+
 /** The ticket's own conditions, where it writes them out: "Cancellation: ₹3,500 per passenger. Date change: …". */
 function fareRules(rows) {
   const out = { cancellation: [], change: [] };
@@ -469,6 +474,7 @@ function fareRules(rows) {
   return { cancellation: uniq(out.cancellation), change: uniq(out.change) };
 }
 
+/** The air part of the booking, or null when the document has no flight. mark(path, note) flags doubts. */
 export function readAir(rows, ref, mark) {
   const text = rows.map((r) => r.text).join('\n');
   let flights = gdsFlights(rows, ref);
@@ -523,7 +529,7 @@ export function readAir(rows, ref, mark) {
       international: null,
       passengers: passengers.map((p) => p.person),
       journeys,
-      rules: { refundable: /\bnon[\s-]?refundable\b/i.test(text) ? 'Non-refundable' : null, ...fareRules(rows) },
+      rules: { refundable: refundableIn(rows), ...fareRules(rows) },
       info: [],
     },
   };

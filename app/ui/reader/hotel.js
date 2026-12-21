@@ -1,5 +1,5 @@
 // Hotel vouchers: the hotel, the stay, the rooms with their guests, and the rules as printed.
-import { blank, cellText, columnOf, confAt, findValue, findValues, inColumn, labelled, paragraphs, squash, tablesIn, uniq } from './layout.js';
+import { blank, cellText, columnOf, confAt, findValue, inColumn, labelled, paragraphs, squash, tablesIn, uniq } from './layout.js';
 import { HARD, LOW, addDays, amountIn, datesIn, isoOf, nameKey, namesIn, timesIn, weekdayFits, withYear } from './values.js';
 
 const NAME_LABEL = /^(?:your\s+)?(?:hotel|property|accommodation)(?:\s+name)?\s*:?(?=$|\s*:)/i;
@@ -144,8 +144,11 @@ function roomsInTable(rows) {
   for (const table of tablesIn(rows, ROOM_COLUMNS, 'type')) {
     const records = table.records.filter((r, i) => r.cells.type && !NOT_ROOM.test(r.cells.type[0].t) && (i === 0 || Object.keys(r.cells).length > 1));
     if (!records.length) continue;
-    return records.map((r) => {
-      const type = cellText(r.cells.type.filter((c) => c.y0 === r.cells.type[0].y0 || Math.abs(c.y1 - r.cells.type[0].y1) < 0.4 * c.h));
+    return records.map((r, i) => {
+      const line = cellText(r.cells.type.filter((c) => c.y0 === r.cells.type[0].y0 || Math.abs(c.y1 - r.cells.type[0].y1) < 0.4 * c.h));
+      // "1 Deluxe Room": the room's number stands close to its type. "1 Bedroom Villa" is a type.
+      const [, number, named] = /^(\d{1,2}) ((?!bed|king|queen|twin|double|single|bhk)[A-Z].*)$/i.exec(line) ?? [];
+      const type = Number(number) === i + 1 ? named : line;
       const n = Number(/^(\d+)\s+rooms?$/i.exec(cellText(r.cells.count))?.[1] ?? 1);
       const guest = r.cells.name && namesIn(cellText(r.cells.name), { bare: true })[0];
       const inclusions = (r.cells.incl ?? []).map((c) => c.t);
@@ -215,12 +218,18 @@ function guestsIn(rows, stay) {
 function policiesIn(rows, isSupplier) {
   const out = { cancellation: [], id: [], other: [] };
   const add = (list, t) => !list.includes(t) && list.push(t);
+  let under = false; // a "Cancellation policy" heading: its lines need not say "cancel" themselves
   for (const { t } of paragraphs(rows)) {
+    if (/^cancell?ation(?:\s+(?:policy|policies|rules?|charges?|terms))?\s*:?$/i.test(t)) {
+      under = true;
+      continue;
+    }
     // The supplier's own voice and process, and lists of amenities, are not the hotel's rules.
-    if (t.length < 14 || t.length > 420 || isSupplier(t) || /\b(?:we|our|us)\b|click\s+here|gift\s+card|\bsaved\b|^thank\b|:$/i.test(t)) continue;
+    if (t.length < 14 || t.length > 420 || isSupplier(t) || /\b(?:we|our|us)\b|click\s+here|gift\s+card|^your\s+bank\b|\bsaved\b|^thank\b|:$/i.test(t)) continue;
     const words = t.split(' ').length;
     if (t.split(',').length > 4 && !/\b(?:must|may|might|is|are|will|be)\b/i.test(t)) continue;
-    if (/\b(?:cancel|cancell?ation|refund(?:able|ed)?|no[\s-]?show)\b/i.test(t)) {
+    under &&= words >= 4 && (datesIn(t).length > 0 || /\b(?:charge[ds]?|fees?|penalty)\b|%.*\b(?:before|after|within|prior)\b/i.test(t));
+    if (under || /\b(?:cancel\w*|refund\w*|no[\s-]?shows?)\b/i.test(t)) {
       if (datesIn(t).length || /\b(?:free|charge[ds]?|not?|nights?|penalty)\b|%|non[\s-]?refundable/i.test(t)) add(out.cancellation, t);
     } else if (/\b(?:id\s+proof|photo\s+id|identification|passport|aadhaa?r|government[\s-]+issued)\b/i.test(t) && words >= 6) add(out.id, t);
     else if (out.other.length < 12 && words >= 3 && /\b(?:check[\s-]*(?:in|out)|early|extra|child(?:ren)?|pets?|smoking|alcohol|couples?|unmarried|deposit|surcharge|tax(?:es)?|food|special\s+requests?|admission|property)\b/i.test(t) && /\b(?:must|may|might|is|are|will|allowed|available|permitted|required|payable|charged?|subject|reserves?|free|off)\b/i.test(t)) add(out.other, t);
@@ -228,12 +237,26 @@ function policiesIn(rows, isSupplier) {
   return out;
 }
 
+/** A guest table with each room's number: [the guests of room 1, of room 2, …], or null. */
+function guestsByRoom(rows, count) {
+  const COLUMNS = [['room', /^room(?:\s*(?:no\.?|#))?$/i], ['name', /^guests?\s*names?(?:\(s\))?$/i], ['other', /^(?:adults?|child(?:ren)?(?:\s*\(ages?\))?)$/i]];
+  for (const { records } of tablesIn(rows, COLUMNS, 'name')) {
+    const rooms = records.map((r) => ({ n: Number(/^(?:room\s*)?(\d{1,2})$/i.exec(cellText(r.cells.room))?.[1]), guests: (r.cells.name ?? []).flatMap((c) => namesIn(c.t)) }));
+    if (rooms.length === count && rooms.every((r, i) => r.n === i + 1 && r.guests.length)) return rooms.map((r) => r.guests);
+  }
+  return null;
+}
+
 function paymentIn(rows) {
   const short = rows.flatMap((r) => r.cells.map((c) => c.t)).filter((t) => t.length <= 80);
   const atHotel = /\bpay(?:able|ment)?\s+at\s+(?:the\s+)?(?:hotel|property)\b/i;
   if (short.some((t) => atHotel.test(t))) {
-    const due = findValues(rows, atHotel, (t) => amountIn(t)).map((v) => v.value).filter((m) => m.amount > 0);
-    return { mode: 'PAY_AT_HOTEL', pay_at_hotel: due.slice(0, 1).map((m) => ({ amount: m.amount, currency: m.currency ?? 'INR', note: null })) };
+    // Dates and phone numbers stand near a "Pay at hotel" badge: a bare number counts only as the label's whole value.
+    const due = findValue(rows, atHotel, (t, { how }) => {
+      const m = amountIn(t);
+      return m?.amount > 0 && (m.currency || (how !== 'under' && /^[\d,]+(?:\.\d\d)?$/.test(t))) ? m : null;
+    })?.value;
+    return { mode: 'PAY_AT_HOTEL', pay_at_hotel: due ? [{ amount: due.amount, currency: due.currency ?? 'INR', note: null }] : [] };
   }
   return { mode: short.some((t) => /\bprepaid\b|\bpaid\s+amount\b|\bamount\s+paid\b|\bfully\s+paid\b|^paid\s+(?:INR|Rs|₹)/i.test(t)) ? 'PREPAID' : null, pay_at_hotel: [] };
 }
@@ -321,16 +344,22 @@ export function readHotel(rows, ref, supplierNames, mark, { withFlights = false 
 
   const guests = guestsIn(rows, stay);
   const plain = ({ title, first, last, lead }) => ({ title, first, last, lead });
+  const byRoom = rooms.length > 1 ? guestsByRoom(rows, rooms.length) : null;
   rooms.forEach((r, i) => {
+    if (byRoom) {
+      r.guests = byRoom[i].map((g) => plain(guests.find((k) => nameKey(k) === nameKey(g)) ?? { ...g, lead: false }));
+      return;
+    }
     const own = found[i]?.guest;
     const known = own && guests.find((g) => nameKey(g) === nameKey(own));
     if (known) r.guests = [plain(known)];
     else if (own) r.guests = [{ title: own.title, first: own.first, last: own.last, lead: true }];
   });
   const named = new Set(rooms.flatMap((r) => r.guests.map(nameKey)));
-  rooms[0].guests.push(...guests.filter((g) => !named.has(nameKey(g))).map(plain));
+  const others = guests.filter((g) => !named.has(nameKey(g))).map(plain);
+  rooms[0].guests.push(...others);
   if (guests[0]?.conf < LOW) mark([...at, 'rooms', 0, 'guests', 0, 'last'], HARD);
-
+  else if (rooms.length > 1 && others.length > 1) mark([...at, 'rooms', 0, 'guests', 0, 'last'], 'Check who stays in which room.');
 
   let confirmation = uniq(found.map((f) => f.conf).filter((c) => c && isConfirmation(c))).join(', ');
   if (!confirmation) {
@@ -348,6 +377,8 @@ export function readHotel(rows, ref, supplierNames, mark, { withFlights = false 
   if (checkin.day.yearAdded) mark([...at, 'checkin', 'date'], 'The voucher prints no year: check it.');
   checkDates(checkin, checkout, Number(nights) || null, (field, note) => mark([...at, field, 'date'], note));
   const stars = /\b([1-7])\s*-?\s*star\b/i.exec(text)?.[1] ?? (name && rows[name.k].cells.map((c) => starsAfter(c.t)).find(Boolean));
+  const payment = paymentIn(rows);
+  if (payment.mode === 'PAY_AT_HOTEL' && !payment.pay_at_hotel.length) mark([...at, 'payment', 'mode'], 'The voucher says pay at hotel: add the amount.');
   const landmark = findValue(rows, /^landmark(?=$|\s*:)/i, (t) => t)?.value ?? null;
   return {
     confirmation_no: confirmation,
@@ -364,7 +395,7 @@ export function readHotel(rows, ref, supplierNames, mark, { withFlights = false 
     rooms,
     inclusions: inclusions.filter((t) => !/^room\s+only$/i.test(t)),
     special_requests: [],
-    payment: paymentIn(rows),
+    payment,
     policies: policiesIn(rows, isSupplier),
   };
 }
