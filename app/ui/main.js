@@ -13,6 +13,7 @@ import { normalJob, state } from './state.js';
 
 let view = 1; // 1, 2, 3 or 'history'
 let reading = false;
+let ready = null; // the server's first answer: a ticket pasted before it waits for it
 
 // ---------------------------------------------------------------- moving between the steps
 
@@ -75,6 +76,7 @@ async function read(items) {
   fill($('#readProblem'));
   drawReading(items, 'Reading…');
   try {
+    await ready;
     const booking = await readItems(items, { suppliers: state.status.suppliers, onProgress: (text) => drawReading(items, text) });
     state.items = items;
     if (booking.job.type) open(booking);
@@ -104,8 +106,9 @@ function open({ job, marks = {}, text = null, request = null, result = null }) {
 }
 
 /** Starts an empty booking; a file that could not be read stays beside it. */
-function byHand() {
+async function byHand() {
   if (reading) return;
+  await ready;
   const report = { detected_type: 'Typed in by hand', removed: [], ocr_doubts: [], notes: [] };
   open({ job: { type: null, booking_date: null, issued: null, _report: report, _firewall: state.asRead?._firewall ?? [] } });
   setKind('AIR');
@@ -117,7 +120,7 @@ function byHand() {
 /** Something pasted, dropped or chosen, on any screen. */
 async function take({ files = [], text = '', refused = null }) {
   if (refused) toast(`“${refused}” cannot be read. Use a screenshot, a photo, a PDF or a Word file (.docx).`);
-  if (reading || !state.status || (!files.length && !text)) return;
+  if (reading || (!files.length && !text)) return;
   let add = false;
   if (view === 2 && state.items.length) {
     const lost = unsaved() ? ' What you changed is replaced.' : '';
@@ -317,8 +320,11 @@ async function start() {
   connect();
   wire();
   show(1);
+  ready = api('/api/status').then((status) => {
+    state.status = status;
+  });
   try {
-    state.status = await api('/api/status');
+    await ready;
   } catch (e) {
     fill($('#readProblem'), note('bad', e.message, ' ', button('Try again', () => location.reload(), 'link')));
     return;
