@@ -23,7 +23,7 @@ const DIST = path.join(ROOT, 'web', 'dist');
 const argAt = process.argv.indexOf('--port');
 const PORT = argAt > 0 ? Number(process.argv[argAt + 1]) : 4400;
 const PY_PORT = PORT + 1;
-const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.ttf': 'font/ttf', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8' };
 
 for (const v of ['SESSION_SECRET', 'BLOB_READ_WRITE_TOKEN']) {
   if (!process.env[v]) {

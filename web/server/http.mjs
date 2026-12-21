@@ -3,7 +3,6 @@
  * a Request comes in, a Response goes out.
  */
 import { JobError } from '../../render.mjs';
-import { ReaderError } from '../../app/readers/claude.mjs';
 import { OptionsError } from '../../app/options.mjs';
 
 /** A problem the person can act on: shown as it is, with this HTTP status. */
@@ -51,20 +50,12 @@ export function sameSite(request) {
   if (request.method === 'POST' && request.headers.get('x-requested-with') !== 'bnt') throw new HttpError(403, 'This request did not come from the Customer Copy page.');
 }
 
-async function readLimited(request, limit) {
-  const declared = Number(request.headers.get('content-length') ?? 0);
-  if (declared > limit) throw new HttpError(413, `The file is too large (${Math.floor(limit / 1024 / 1024)} MB at most).`);
+/** The request's JSON object, of at most `most` bytes: a booking with its options is far smaller. */
+export async function readJson(request, most = 1024 * 1024) {
+  const tooLarge = () => new HttpError(413, 'That is too much data.');
+  if (Number(request.headers.get('content-length') ?? 0) > most) throw tooLarge();
   const body = Buffer.from(await request.arrayBuffer());
-  if (body.length > limit) throw new HttpError(413, `The file is too large (${Math.floor(limit / 1024 / 1024)} MB at most).`);
-  return body;
-}
-
-export async function readBody(request, limit) {
-  return readLimited(request, limit);
-}
-
-export async function readJson(request, limit = 3 * 1024 * 1024) {
-  const body = await readLimited(request, limit);
+  if (body.length > most) throw tooLarge();
   try {
     const data = JSON.parse(body.toString('utf8') || '{}');
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('not an object');
@@ -90,9 +81,9 @@ export async function guarded(route, fn) {
   try {
     return await fn();
   } catch (e) {
-    if (e instanceof HttpError) return json({ error: e.message, ...e.extra }, e.status);
+    if (e instanceof HttpError) return json({ error: e.message, ...e.extra }, e.status, e.extra.retryAfter ? { 'Retry-After': String(e.extra.retryAfter) } : {});
     if (e instanceof OptionsError) return json({ error: e.message }, 400);
-    if (e instanceof ReaderError) return json({ error: e.message }, 400);
+
     if (e instanceof JobError) return json({ error: `The copy was not made: ${e.message}` }, 422);
     // A JSON SyntaxError quotes the text it failed on, which can be booking data: log only where
     // it happened. Other messages come from this code, the Blob store or the browser.

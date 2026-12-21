@@ -1,8 +1,8 @@
 /**
  * Booking records in Postgres (Supabase), the user's choice on 16 Dec 2026: one row per copy made on
  * the website, with who made it and the booking's main details. The History lists and searches
- * them. The PDF itself stays in the Blob store and is deleted 5 hours after it was made; its row
- * stays (pdf_deleted_at is set).
+ * them for HISTORY_DAYS; then the row is deleted. The PDF itself stays in the Blob store and is
+ * deleted earlier, after KEEP_PDF_DAYS (pdf_deleted_at is set).
  *
  * DATABASE_URL is the Supabase "Transaction pooler" connection string (port 6543): Vercel cannot
  * reach the direct address, which is IPv6 only. Without DATABASE_URL, or while the database cannot be
@@ -13,8 +13,8 @@
  * server, with the connection string, can. The rows hold passengers' names: never log them.
  */
 import postgres from 'postgres';
+import { HISTORY_DAYS, KEEP_PDF_DAYS } from '../../app/options.mjs';
 
-export const KEEP_PDF_HOURS = 5;
 export const dbOn = () => Boolean(process.env.DATABASE_URL);
 
 let sql = null;
@@ -63,8 +63,8 @@ create table if not exists bookntravel.copies (
 );
 create index if not exists copies_made_at on bookntravel.copies (made_at desc);
 alter table bookntravel.copies enable row level security;
-create table if not exists bookntravel.meta (k text primary key, v text not null);
-alter table bookntravel.meta enable row level security;
+create table if not exists bookntravel.hits (k text, win bigint, n integer not null, primary key (k, win));
+alter table bookntravel.hits enable row level security;
 `;
 
 /** The connection, with the tables made on first use. */
@@ -92,7 +92,7 @@ const person = (p) => text([p?.last ? String(p.last).toUpperCase() : null, p?.fi
 const num = (v) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : null);
 
 /** The row for a copy, from what api/render.mjs keeps with it. */
-export function rowOf(info, record) {
+function rowOf(info, record) {
   const job = record.job ?? {};
   const req = record.request ?? {};
   const air = job.air ?? null;
@@ -108,8 +108,7 @@ export function rowOf(info, record) {
   return {
     key: info.key,
     made_at: record.made ?? info.at,
-    // A copy from before the database has only its name's slug: "priya-sharma" → "Priya Sharma".
-    made_by: text(record.byName) ?? info.by.replace(/-+/g, ' ').replace(/\b[a-z]/g, (x) => x.toUpperCase()),
+    made_by: text(record.byName) ?? info.by,
     maker: info.by,
     account: text(record.account),
     file_name: info.file,
@@ -146,11 +145,25 @@ export async function forgetCopy(key) {
   await s`delete from bookntravel.copies where key = ${key}`;
 }
 
-/** Copies whose PDF is older than 5 hours and still in the Blob store. */
+/** Copies whose PDF is past its days and still in the Blob store. */
 export async function expiredKeys(limit = 200) {
   const s = await db();
-  const rows = await s`select key from bookntravel.copies where pdf_deleted_at is null and made_at < now() - make_interval(hours => ${KEEP_PDF_HOURS}) order by made_at limit ${limit}`;
+  const rows = await s`select key from bookntravel.copies where pdf_deleted_at is null and made_at < now() - make_interval(days => ${KEEP_PDF_DAYS}) order by made_at limit ${limit}`;
   return rows.map((r) => r.key);
+}
+
+/** Deletes the records past their days (their PDFs are gone by then), and yesterday's request counts. */
+export async function deleteOld() {
+  const s = await db();
+  await s`delete from bookntravel.copies where pdf_deleted_at is not null and made_at < now() - make_interval(days => ${HISTORY_DAYS})`;
+  await s`delete from bookntravel.hits where win < ${Math.floor(Date.now() / 1000) - 86_400}`;
+}
+
+/** Counts one request under k in the time window that starts at win (seconds), and gives the count so far. */
+export async function countHit(k, win) {
+  const s = await db();
+  const [row] = await s`insert into bookntravel.hits as h (k, win, n) values (${k}, ${win}, 1) on conflict (k, win) do update set n = h.n + 1 returning n`;
+  return row.n;
 }
 
 export async function markPdfDeleted(keys) {
@@ -172,7 +185,8 @@ export async function listRecords({ cursor = null, limit = 60, q = '' } = {}) {
     select key, made_at, made_by, maker, file_name, booking_type, reference, lead_name, names, route, hotel,
            travel_date::text as travel_date, customer, pdf_deleted_at
     from bookntravel.copies
-    where (${cursor}::text is null or key > ${cursor})
+    where made_at > now() - make_interval(days => ${HISTORY_DAYS})
+      and (${cursor}::text is null or key > ${cursor})
       and (${like}::text is null or names ilike ${like} or reference ilike ${like} or route ilike ${like}
            or hotel ilike ${like} or customer ilike ${like} or file_name ilike ${like} or made_by ilike ${like})
     order by key
@@ -198,25 +212,4 @@ export async function listRecords({ cursor = null, limit = 60, q = '' } = {}) {
     })),
     cursor: more ? page[page.length - 1].key : null,
   };
-}
-
-/**
- * Copies made before the database was connected: added once, from what their Blob names carry
- * (when, who, the file name). infos: parseCopyKey() results.
- */
-export async function importOld(infos, fileFacts) {
-  const s = await db();
-  const done = await s`select v from bookntravel.meta where k = 'blob-import'`;
-  if (done.length) return 0;
-  const rows = infos.map((info) => ({ ...rowOf(info, {}), ...fileFacts(info.file) }));
-  for (let i = 0; i < rows.length; i += 200) {
-    await s`insert into bookntravel.copies ${s(rows.slice(i, i + 200))} on conflict (key) do nothing`;
-  }
-  await s`insert into bookntravel.meta (k, v) values ('blob-import', ${new Date().toISOString()}) on conflict (k) do nothing`;
-  return rows.length;
-}
-
-export async function importDone() {
-  const s = await db();
-  return (await s`select 1 from bookntravel.meta where k = 'blob-import'`).length > 0;
 }

@@ -1,27 +1,22 @@
 """Built-in reader for MakeMyTrip flight e-tickets (the layout of reference/format-reference_BOM-DXB.pdf).
 
-    python -I app/readers/mmt.py <ticket.pdf> [--logos assets/airlines | --inline-logos]
-
-Prints one JSON object: {"ok": true, "job": {...}, "unused": [...]} or {"ok": false, "reason": "..."}.
-
 It works from word positions, because the ticket's columns run together in plain text, and it reads
 only the layout it knows: anything unexpected is refused, never guessed. Every value it returns is
 copied from the ticket's text. The supplier's name, contact details, booking ID and barcode go into
-_report.removed and _firewall, so the renderer can never print them. Text it did not use is listed
-in "unused" for the person who checks the copy. Nothing in the document is executed or followed.
+_report.removed and _firewall, so the renderer can never print them. Nothing in the document is
+executed or followed.
 """
 
-import argparse
 import base64
 import io
-import json
 import logging
 import os
 import re
-import sys
 from datetime import date
 
 logging.getLogger("pdfminer").setLevel(logging.ERROR)
+
+NAME = "MakeMyTrip e-ticket"
 
 TITLES = {"MR", "MRS", "MS", "MISS", "MSTR", "MASTER", "DR", "PROF", "CAPT", "SHRI", "SMT"}
 TYPE_TAG = {"A": "ADT", "C": "CHD", "I": "INF", "ADT": "ADT", "CHD": "CHD", "INF": "INF"}
@@ -150,6 +145,10 @@ CITY_RE = re.compile(r"^(.*?)\s*\(([A-Z]{3})\)$")
 
 
 # ---------------------------------------------------------------- the reader
+
+
+def detect(text):
+    return "E-Ticket" in text and "Booking Time" in text and "Airline PNR" in text
 
 
 def read(path, logos_dir=None, inline_logos=False):
@@ -363,8 +362,7 @@ def read(path, logos_dir=None, inline_logos=False):
     }
     if source_price:
         job["source_price"] = source_price
-    unused = [l["text"] for l in group_lines([w for w in words if not w["used"]])]
-    return job, unused
+    return job
 
 
 def read_flights(section_lines, images, logos_dir, pdf_path, notes, inline_logos=False):
@@ -660,24 +658,3 @@ def read_extras(section_lines, segments, passengers, notes):
             p.setdefault("seats", {})[s["id"]] = seat
             p.setdefault("extra_baggage", {})[s["id"]] = bag
             use([w for l in cl for w in l["words"]])
-
-
-def main():
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("pdf")
-    ap.add_argument("--logos", help="folder for airline logos found on the ticket (assets/airlines)")
-    ap.add_argument("--inline-logos", action="store_true", help="put airline logos into the job as data: URIs instead")
-    args = ap.parse_args()
-    try:
-        job, unused = read(args.pdf, args.logos, args.inline_logos)
-        for p in job["air"]["passengers"]:
-            p.pop("_key", None)
-        out = {"ok": True, "job": job, "unused": unused}
-    except Refuse as e:
-        out = {"ok": False, "reason": str(e)}
-    sys.stdout.reconfigure(encoding="utf-8")
-    print(json.dumps(out, ensure_ascii=False, indent=2))
-
-
-if __name__ == "__main__":
-    main()

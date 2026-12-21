@@ -12,7 +12,7 @@ import { HttpError, cookie } from './http.mjs';
 import { getUser, saveUser, StoreConflict } from './store.mjs';
 
 const scrypt = promisify(crypto.scrypt);
-export const COOKIE = 'bnt_session';
+const COOKIE = 'bnt_session';
 const TTL_S = 12 * 3600;
 const SCRYPT = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 const LOCK_AFTER = 5;

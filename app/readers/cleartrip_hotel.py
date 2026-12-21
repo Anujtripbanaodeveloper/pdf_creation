@@ -230,8 +230,7 @@ def read(path, logos_dir=None, inline_logos=False):
         "_report": {"detected_type": f"HOTEL ({NAME}, read by the built-in reader)", "removed": removed, "ocr_doubts": [], "notes": notes},
         "_firewall": list(dict.fromkeys(f for f in firewall if f)),
     }
-    unused = [l["text"] for l in group_lines([w for w in words if not w["used"]])]
-    return job, unused
+    return job
 
 
 def read_policies(lines, dots, h, rooms, removed, notes):
@@ -262,7 +261,7 @@ def read_policies(lines, dots, h, rooms, removed, notes):
                 notes.append(f"The cancellation rule is for \"{room}\", which is not the room type on page 1. Check it.")
             room_rule.extend(items)
         else:
-            continue  # an unknown section: left in "unused" for the person checking the copy
+            continue  # an unknown section: left off
         use(hd["words"] + [w for l in body for w in l["words"]])
     pol["cancellation"].extend(room_rule + no_show)
 

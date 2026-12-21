@@ -190,7 +190,7 @@ def read(path, logos_dir=None, inline_logos=False):
                 items = None
                 break
         if items is None:
-            continue  # not points: left in "unused"
+            continue  # not points: left off
         items = [re.sub(r"\s+", " ", t).strip() for t in items]
         title = hd["text"]
         if title in RULES:
@@ -235,5 +235,4 @@ def read(path, logos_dir=None, inline_logos=False):
         "_report": {"detected_type": f"HOTEL ({NAME}, read by the built-in reader)", "removed": removed, "ocr_doubts": [], "notes": notes},
         "_firewall": list(dict.fromkeys(f for f in firewall if f)),
     }
-    unused = [l["text"] for l in group_lines([w for w in words if not w["used"]])]
-    return job, unused
+    return job

@@ -12,11 +12,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { renderJob, companyStatus, warmBrowser } from '../render.mjs';
-import { validateJob } from '../app/readers/check.mjs';
 import { buildRequest } from '../app/options.mjs';
+import { problemsIn } from '../app/ui/check.js';
 import { HttpError, json, sameSite, readJson, guarded } from '../web/server/http.mjs';
 import { optionalUser, copyToken, copyTokenOk } from '../web/server/auth.mjs';
 import { saveCopy, deleteCopy, parseCopyKey, nameSlug } from '../web/server/store.mjs';
+import { limit } from '../web/server/limit.mjs';
 import { effectiveProfiles } from '../web/server/settings.mjs';
 import { verifyPdfJs } from '../web/server/verify.mjs';
 
@@ -29,13 +30,14 @@ function madeByName(value) {
 async function makeCopy(request) {
   sameSite(request);
   if (request.method !== 'POST') throw new HttpError(405, 'Use POST.');
+  await limit(request, 'render');
   const { user, renew } = await optionalUser(request);
-  const body = await readJson(request, 4 * 1024 * 1024);
+  const body = await readJson(request, 2 * 1024 * 1024);
   const madeBy = madeByName(body.madeBy) ?? madeByName(user?.name);
   if (!madeBy) throw new HttpError(400, 'Type your name under “Made by” first. It is kept in the History and not printed on the copy.');
   const job = structuredClone(body.job ?? null);
-  const problems = validateJob(job);
-  if (problems.length) throw new HttpError(400, `The booking data has problems: ${problems.join(' ')}`);
+  const problems = problemsIn(job);
+  if (problems.length) throw new HttpError(400, problems.map((p) => p.text).join(' '));
   const profiles = await effectiveProfiles();
   const company = companyStatus(null, profiles);
   job.request = buildRequest(body.request, company, job);
@@ -79,6 +81,7 @@ async function makeCopy(request) {
 /** GET /api/render?warm, asked for by the page as it opens: the first copy then skips unpacking Chromium. */
 async function warm(request) {
   sameSite(request);
+  await limit(request, 'warm');
   await warmBrowser();
   return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
 }

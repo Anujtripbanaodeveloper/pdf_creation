@@ -194,8 +194,7 @@ def read(path, logos_dir=None, inline_logos=False):
     }
     if source_price:
         job["source_price"] = source_price
-    unused = [l["text"] for l in group_lines([w for w in words if not w["used"]])]
-    return job, unused
+    return job
 
 
 def read_leg(lines, leg, coupon, notes, images, pdf_path, logos_dir, inline_logos):

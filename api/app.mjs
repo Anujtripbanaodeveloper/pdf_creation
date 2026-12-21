@@ -1,24 +1,18 @@
 /**
- * The web version's API, except making the PDF (api/render.mjs) and reading a PDF's text
- * (api/pdf.py). vercel.json sends /api/<route> here as /api/app?route=<route>.
+ * The website's API, except making the PDF (api/render.mjs) and reading a PDF (api/pdf.py).
+ * vercel.json sends /api/<route> here as /api/app?route=<route>.
  *
- * Making a copy needs no sign-in (the user's choice, 16 Dec 2026): status, reading with Claude, a
- * Word file's text (docx) and the checks are open to everyone, and the copy a browser just made
- * opens with its token. The
- * History, accounts and Settings need a signed-in person (web/server/auth.mjs), changes an admin.
- * Nothing here logs booking data.
+ * Making a copy needs no sign-in (the user's choice, 16 Dec 2026), and the copy a browser just made
+ * opens with its token. The History needs a signed-in person (web/server/auth.mjs), and accounts
+ * and company details an admin. Every route has a limit (web/server/limit.mjs). Nothing here logs
+ * booking data.
  */
-import { ROOT } from '../render.mjs';
-import { checkConnection, readWithClaude } from '../app/readers/claude.mjs';
-import { DOCX_MIME, DocxError, docxText } from '../app/readers/docx.mjs';
-import { validateJob, crossCheck } from '../app/readers/check.mjs';
-import { HttpError, json, bytes, sameSite, readJson, readBody, guarded } from '../web/server/http.mjs';
+import { HttpError, json, bytes, sameSite, readJson, guarded } from '../web/server/http.mjs';
 import { requireUser, optionalUser, copyTokenOk, signIn, sessionCookie, clearCookie, newAccount, hashPassword, checkPassword, passwordProblem, tempPassword, publicUser } from '../web/server/auth.mjs';
 import { getUser, saveUser, deleteUser, listUsers, listCopies, getCopy, deleteCopy, parseCopyKey, pdfExpired, sweepExpired, USERNAME, StoreConflict } from '../web/server/store.mjs';
-import { status, saveCompany, claudeKey, saveClaudeKey, claudeState } from '../web/server/settings.mjs';
-
-const UPLOAD_TYPES = { pdf: 'application/pdf', docx: DOCX_MIME, png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' };
-const MAX_UPLOAD = 4.4 * 1024 * 1024; // Vercel's limit for a request body is 4.5 MB
+import { status, saveCompany } from '../web/server/settings.mjs';
+import { KEEP_PDF_DAYS } from '../app/options.mjs';
+import { limit } from '../web/server/limit.mjs';
 
 const withCookie = (response, cookieValue) => {
   if (cookieValue) response.headers.append('Set-Cookie', cookieValue);
@@ -89,186 +83,123 @@ async function changePassword(user, body) {
   }
 }
 
-// ---------------------------------------------------------------- reading with Claude
-
-/** A Word file's text (free, no Claude): shown beside the form and compared with the booking. */
-async function wordFileText(request) {
-  const file = await readBody(request, MAX_UPLOAD);
-  if (!file.length) throw new HttpError(400, 'The file is empty.');
-  try {
-    return { text: docxText(file) };
-  } catch (e) {
-    if (e instanceof DocxError) throw new HttpError(400, e.message);
-    throw e;
-  }
-}
-
-async function readClaude(request) {
-  let name = 'file.pdf';
-  try {
-    name = decodeURIComponent(request.headers.get('x-filename') ?? name);
-  } catch {
-    // keep the default
-  }
-  const ext = name.split('.').pop().toLowerCase();
-  const mime = UPLOAD_TYPES[ext];
-  if (ext === 'doc') throw new HttpError(400, 'Old Word files (.doc) cannot be read. Open it in Word and save it as .docx or PDF.');
-  if (!mime) throw new HttpError(400, 'Choose a PDF, a Word file (.docx) or a photo (JPG or PNG).');
-  const file = await readBody(request, MAX_UPLOAD);
-  if (!file.length) throw new HttpError(400, 'The file is empty.');
-  if (mime === 'application/pdf' && file.subarray(0, 5).toString('latin1') !== '%PDF-') throw new HttpError(400, 'This file is not a PDF, although its name ends in .pdf.');
-  // A Word file goes to Claude as its text, which also comes back for the page's checks.
-  let text = null;
-  if (mime === DOCX_MIME) {
-    try {
-      text = docxText(file);
-    } catch (e) {
-      if (e instanceof DocxError) throw new HttpError(400, e.message);
-      throw e;
-    }
-  }
-  const key = await claudeKey();
-  if (!key && !process.env.ANTHROPIC_API_KEY) throw new HttpError(400, 'Claude is not connected. An admin can add the API key in Settings.', { needsClaude: true });
-  const r = await readWithClaude({ bytes: file, mime, text }, key, ROOT);
-  console.log('[read-claude]', JSON.stringify({ input: r.usage?.input_tokens, output: r.usage?.output_tokens, model: r.model }));
-  return { job: r.job, text };
-}
-
-// ---------------------------------------------------------------- history
+// ---------------------------------------------------------------- copies
 
 // Admins delete any copy; the browser that made one deletes it with its token.
 const canDelete = (user) => user?.role === 'admin';
 
 /** user: the signed-in person, or null when the copy's token was given (the PDF only). */
 async function copyFile(user, url) {
-  const key = url.searchParams.get('key');
-  const info = parseCopyKey(key);
+  const info = parseCopyKey(url.searchParams.get('key'));
+  const asPdf = url.searchParams.get('what') === 'pdf';
   if (!info) throw new HttpError(404, 'No such copy.');
-  if (!user && url.searchParams.get('what') !== 'pdf') throw new HttpError(401, 'Please sign in.', { login: true });
-  if (pdfExpired(info)) throw new HttpError(410, 'This PDF was deleted 5 hours after it was made. Its booking details stay in the History.');
-  const copy = await getCopy(key);
+  if (!user && !asPdf) throw new HttpError(401, 'Please sign in.', { login: true });
+  if (pdfExpired(info)) throw new HttpError(410, `This PDF was deleted ${KEEP_PDF_DAYS} days after it was made.`);
+  const copy = await getCopy(info.key);
   if (!copy) throw new HttpError(404, 'This copy has been deleted.');
-  if (url.searchParams.get('what') === 'pdf') {
-    const pdf = Buffer.from(copy.pdf, 'base64');
-    const disposition = url.searchParams.get('download') ? 'attachment' : 'inline';
-    // Only this site may show the PDF in a frame. No default-src here: it can stop the browser's
-    // own PDF viewer from drawing the file.
-    return bytes(pdf, 'application/pdf', {
-      'Content-Disposition': `${disposition}; filename="${info.file.replace(/[^\w.-]/g, '_')}"`,
-      'Content-Security-Policy': "frame-ancestors 'self'",
-      'X-Frame-Options': 'SAMEORIGIN',
-    });
-  }
   const { pdf, ...meta } = copy;
-  return json({ ...meta, key: info.key, at: info.at, by: info.by, file: info.file, canDelete: canDelete(user) });
+  if (!asPdf) return json({ ...meta, ...info, canDelete: canDelete(user) });
+  // Only this site may show the PDF in a frame. No default-src here: it can stop the browser's
+  // own PDF viewer from drawing the file.
+  return bytes(Buffer.from(pdf, 'base64'), 'application/pdf', {
+    'Content-Disposition': `${url.searchParams.get('download') ? 'attachment' : 'inline'}; filename="${info.file.replace(/[^\w.-]/g, '_')}"`,
+    'Content-Security-Policy': "frame-ancestors 'self'",
+    'X-Frame-Options': 'SAMEORIGIN',
+  });
 }
 
+async function removeCopy(request) {
+  const body = await readJson(request);
+  const info = parseCopyKey(body.key);
+  if (!info) throw new HttpError(404, 'No such copy.');
+  if (copyTokenOk(info.key, body.t)) {
+    await deleteCopy(info.key);
+    return json({ ok: true });
+  }
+  const { user, renew } = await requireUser(request);
+  if (!canDelete(user)) throw new HttpError(403, 'Only an admin, or the browser that made it, can delete this copy.');
+  await deleteCopy(info.key);
+  return withCookie(json({ ok: true }), renew);
+}
+
+async function history(user, url) {
+  const q = String(url.searchParams.get('q') ?? '').trim().slice(0, 80);
+  const most = Math.min(200, Math.max(10, Number(url.searchParams.get('limit')) || 50));
+  await sweep();
+  const page = await listCopies({ cursor: url.searchParams.get('cursor') || undefined, limit: most, q });
+  return json({ ...page, items: page.items.map((c) => ({ ...c, canDelete: canDelete(user) })) });
+}
+
+/** What is past its days goes whenever the site is used; a problem with that never stops the page. */
+const sweep = () => sweepExpired().catch((e) => console.error('[sweep]', e?.name ?? 'Error', String(e?.message ?? '').slice(0, 160)));
+
 // ---------------------------------------------------------------- routes
+
+/** Ends the session on the server too (the session number goes up), on the person's other devices as well. */
+async function signOut(request) {
+  try {
+    const { user } = await requireUser(request, { mustChangeOk: true });
+    await saveUser({ ...user, sv: user.sv + 1 });
+  } catch (e) {
+    if (!(e instanceof HttpError || e instanceof StoreConflict)) throw e;
+  }
+  return withCookie(json({ ok: true }), clearCookie);
+}
+
+// Open to everyone: no sign-in is needed to make a copy.
+const OPEN = {
+  'GET status': async (request) => {
+    const { user, renew } = await optionalUser(request);
+    await sweep();
+    return withCookie(json(await status(user)), renew);
+  },
+  // The "Clear cache" button: the browser forgets the site's saved files and loads them again.
+  'GET clear': () => json({ ok: true }, 200, { 'Clear-Site-Data': '"cache"' }),
+  'POST login': async (request) => {
+    const body = await readJson(request);
+    const user = await signIn(body.username, body.password);
+    return withCookie(json(await status(user)), sessionCookie(user));
+  },
+  'POST logout': signOut,
+  // Vercel's daily cron (vercel.json): it only deletes what is past its days already, so it needs no sign-in.
+  'GET cleanup': async () => json({ deleted: await sweepExpired({ all: true }) }),
+  'POST copy-delete': removeCopy,
+};
+
+const SIGNED_IN = {
+  'GET history': (request, user, url) => history(user, url),
+  'GET copy': (request, user, url) => copyFile(user, url),
+};
+
+const ADMIN = {
+  'GET users': async () => json({ users: (await listUsers()).map(publicUser).sort((a, b) => a.username.localeCompare(b.username)) }),
+  'POST account': async (request, user) => json(await accountAction(user, await readJson(request))),
+  'POST company': async (request, user) => {
+    await saveCompany(await readJson(request));
+    return json(await status(user));
+  },
+};
 
 async function route(request) {
   const url = new URL(request.url);
   const name = url.searchParams.get('route') ?? url.pathname.split('/').pop();
-  const method = request.method;
+  const call = `${request.method} ${name}`;
   sameSite(request);
+  await limit(request, name);
 
-  if (name === 'login' && method === 'POST') {
-    const body = await readJson(request);
-    const user = await signIn(body.username, body.password);
-    return withCookie(json(await status(user)), sessionCookie(user));
-  }
-  if (name === 'logout' && method === 'POST') {
-    // Ends the session on the server too (the session number goes up), so a copy of the cookie
-    // left in a browser stops working. This signs the person out on their other devices as well.
-    try {
-      const { user } = await requireUser(request, { mustChangeOk: true });
-      await saveUser({ ...user, sv: user.sv + 1 });
-    } catch (e) {
-      if (!(e instanceof HttpError || e instanceof StoreConflict)) throw e;
-    }
-    return withCookie(json({ ok: true }), clearCookie);
-  }
-
-  // Open to everyone: no sign-in is needed to make a copy.
-  if (name === 'status' && method === 'GET') {
-    const { user, renew } = await optionalUser(request);
-    // Whenever the page is opened, PDFs past their 5 hours go (one database query, every 10 minutes at most).
-    await sweepExpired().catch((e) => console.error('[sweep]', e?.name ?? 'Error', String(e?.message ?? '').slice(0, 160)));
-    return withCookie(json(await status(user)), renew);
-  }
-  // Vercel's daily cron (vercel.json), and a backstop for days nobody opens the site: it only
-  // deletes PDFs that are past their 5 hours already, so it needs no sign-in.
-  if (name === 'cleanup' && method === 'GET') return json({ deleted: await sweepExpired({ all: true }) });
-  if (name === 'read-claude' && method === 'POST') return json(await readClaude(request));
-  if (name === 'docx' && method === 'POST') return json(await wordFileText(request));
-  if (name === 'check' && method === 'POST') {
-    // The supplier text comes from the page, which got it from api/pdf.py: a help for the
-    // person checking, not a security check.
-    const body = await readJson(request, 4 * 1024 * 1024);
-    return json({ problems: validateJob(body.job), check: crossCheck(body.job, String(body.text ?? '')) });
-  }
+  if (Object.hasOwn(OPEN, call)) return OPEN[call](request);
   // The copy a browser just made, with the token api/render.mjs gave it.
-  const tokenKey = parseCopyKey(url.searchParams.get('key'))?.key;
-  if (name === 'copy' && method === 'GET' && tokenKey && copyTokenOk(tokenKey, url.searchParams.get('t'))) return copyFile(null, url);
-  if (name === 'copy-delete' && method === 'POST') {
-    const body = await readJson(request);
-    const info = parseCopyKey(body.key);
-    if (!info) throw new HttpError(404, 'No such copy.');
-    if (copyTokenOk(info.key, body.t)) {
-      await deleteCopy(info.key);
-      return json({ ok: true });
-    }
-    const { user, renew } = await requireUser(request);
-    if (!canDelete(user)) throw new HttpError(403, 'Only an admin, or the browser that made it, can delete this copy.');
-    await deleteCopy(info.key);
-    return withCookie(json({ ok: true }), renew);
-  }
-
-  // Everything below needs a signed-in person.
-  if (name === 'password' && method === 'POST') {
+  const key = url.searchParams.get('key');
+  if (call === 'GET copy' && parseCopyKey(key) && copyTokenOk(key, url.searchParams.get('t'))) return copyFile(null, url);
+  if (call === 'POST password') {
     const { user } = await requireUser(request, { mustChangeOk: true });
     const saved = await changePassword(user, await readJson(request));
     return withCookie(json(await status(saved)), sessionCookie(saved));
   }
-
-  const admin = ['users', 'account', 'company', 'key', 'key-check'].includes(name);
+  const admin = Object.hasOwn(ADMIN, call);
+  if (!admin && !Object.hasOwn(SIGNED_IN, call)) throw new HttpError(404, 'Not found.');
   const { user, renew } = await requireUser(request, { admin });
-  let response;
-  switch (`${method} ${name}`) {
-    case 'GET users':
-      response = json({ users: (await listUsers()).map(publicUser).sort((a, b) => a.username.localeCompare(b.username)) });
-      break;
-    case 'POST account':
-      response = json(await accountAction(user, await readJson(request)));
-      break;
-    case 'POST company':
-      await saveCompany(await readJson(request));
-      response = json(await status(user));
-      break;
-    case 'POST key': {
-      const key = String((await readJson(request)).key ?? '').trim();
-      if (key && !/^sk-ant-[\w-]{20,}$/.test(key)) throw new HttpError(400, 'That does not look like a Claude API key. Keys start with sk-ant-.');
-      await saveClaudeKey(key || null);
-      response = json(await status(user));
-      break;
-    }
-    case 'POST key-check':
-      response = json((await claudeState()).connected ? await checkConnection(await claudeKey()) : { ok: false, message: 'No API key is saved.' });
-      break;
-    case 'GET history': {
-      const limit = Math.min(200, Math.max(10, Number(url.searchParams.get('limit')) || 60));
-      const q = String(url.searchParams.get('q') ?? '').trim().slice(0, 80);
-      await sweepExpired().catch((e) => console.error('[sweep]', e?.name ?? 'Error', String(e?.message ?? '').slice(0, 160)));
-      const page = await listCopies({ cursor: url.searchParams.get('cursor') || undefined, limit, q });
-      response = json({ items: page.items.map((c) => ({ ...c, canDelete: canDelete(user) })), cursor: page.cursor, records: page.records, q });
-      break;
-    }
-    case 'GET copy':
-      response = await copyFile(user, url);
-      break;
-    default:
-      throw new HttpError(404, 'Not found.');
-  }
-  return withCookie(response, renew);
+  return withCookie(await (admin ? ADMIN : SIGNED_IN)[call](request, user, url), renew);
 }
 
 export default {

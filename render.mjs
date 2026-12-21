@@ -557,8 +557,7 @@ function flightRow(seg, ctx, pal) {
   const segChip = !blank(seg.status) && !segStatus.ok ? `<div><span class="chip ${segStatus.tone}">${esc(segStatus.label)}</span></div>` : '';
 
   const end = (ap, t, side) => {
-    const city = blank(ap?.city) ? '' : `${esc(ap.city)} `;
-    const code = blank(ap?.code) ? ctx.dash('Airport code', where) : esc(upper(ap.code));
+    const iata = blank(ap?.code) ? ctx.dash('Airport code', where) : esc(upper(ap.code));
     const time = t?.hasTime ? `<b>${fmtTime(t)}</b>` : `<b>${ctx.dash(side === 'from' ? 'Departure time' : 'Arrival time', where)}</b>`;
     const date = t ? fmtDayDate(t) : ctx.dash(side === 'from' ? 'Departure date' : 'Arrival date', where);
     const whenHtml = side === 'from' ? `${time} ${date}` : `${date} ${time}${plusTag}`;
@@ -567,7 +566,7 @@ function flightRow(seg, ctx, pal) {
     const airport = blank(ap?.airport) ? ctx.dash('Airport name', where) : esc(ap.airport);
     return `<div class="ep ${side}">
       <div class="when">${whenHtml}</div>
-      <div class="city">${city}(${code})</div>
+      <div class="city">${blank(ap?.city) ? iata : `${esc(ap.city)} (${iata})`}</div>
       <div class="ap">${airport}</div>
       <div class="ap">${termHtml}</div>
     </div>`;
@@ -983,18 +982,23 @@ function footerInner(profile) {
     <div style="display:flex;height:2.4mm;margin-top:2mm">${bar}</div>`;
 }
 
-const FONT_DIR = path.join(ROOT, 'assets', 'fonts');
+// One file per weight: Chromium turns a variable font into drawings, which makes the PDF five times larger.
+const FONTS = [
+  ['Inter Doc', 'Inter-Regular', 400], ['Inter Doc', 'Inter-Medium', 500], ['Inter Doc', 'Inter-SemiBold', '600 650'], ['Inter Doc', 'Inter-Bold', 700], ['Inter Doc', 'Inter-ExtraBold', 800],
+  ['Mono Doc', 'RobotoMono-Medium', 500], ['Mono Doc', 'RobotoMono-Bold', '600 700'],
+];
+let fontCss = null;
 function fontFaces() {
-  const face = (family, file, weights) => {
-    const p = path.join(FONT_DIR, file);
-    if (!fs.existsSync(p)) return '';
-    return `@font-face{font-family:'${family}';src:url(data:font/ttf;base64,${fs.readFileSync(p).toString('base64')}) format('truetype');font-weight:${weights};font-style:normal}`;
-  };
-  return { text: face('Inter Doc', 'Inter.ttf', '100 900'), mono: face('Mono Doc', 'RobotoMono.ttf', '100 700') };
+  fontCss ??= FONTS.map(([family, file, weight]) => {
+    const data = fs.readFileSync(path.join(ROOT, 'assets', 'fonts', `${file}.ttf`)).toString('base64');
+    return { family, weight, css: `@font-face{font-family:'${family}';src:url(data:font/ttf;base64,${data}) format('truetype');font-weight:${weight};font-style:normal}` };
+  });
+  const join = (keep) => fontCss.filter(keep).map((f) => f.css).join('');
+  return { page: join(() => true), template: join((f) => f.family === 'Inter Doc' && [400, '600 650', 700].includes(f.weight)) };
 }
 
 function templateFrame(fonts, inner, paddingCss) {
-  return `<style>${fonts.text}</style><div style="width:100%;box-sizing:border-box;padding:${paddingCss};font-family:'Inter Doc',Inter,Roboto,Helvetica,Arial,sans-serif;font-feature-settings:'calt' 0;-webkit-print-color-adjust:exact;print-color-adjust:exact">${inner}</div>`;
+  return `<style>${fonts.template}</style><div style="width:100%;box-sizing:border-box;padding:${paddingCss};font-family:'Inter Doc',Inter,Roboto,Helvetica,Arial,sans-serif;font-feature-settings:'calt' 0;-webkit-print-color-adjust:exact;print-color-adjust:exact">${inner}</div>`;
 }
 
 function css(pal) {
@@ -1148,7 +1152,7 @@ function buildDocument(job, profiles, ctx, opts) {
   const foot = footerInner(profile);
 
   const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${esc(fileName.replace(/\.pdf$/, ''))}</title>
-<style>${fonts.text}${fonts.mono}${css(pal)}</style></head><body>
+<style>${fonts.page}${css(pal)}</style></head><body>
 ${wm ? `<div class="wm${model.overall.ok ? ' sample' : ''}" style="font-size:${wmSize}pt">${esc(wm)}</div>` : ''}
 <div class="measure" id="m-head">${head}</div><div class="measure" id="m-foot">${foot}</div>
 ${bookingSummary(kind, model, job, ctx)}

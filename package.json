@@ -11,14 +11,22 @@
     "start": "node app/server.mjs --open",
     "render": "node render.mjs",
     "build": "node web/build.mjs",
-    "web": "node web/build.mjs && node web/dev.mjs"
+    "web": "node web/build.mjs && node web/dev.mjs",
+    "lint": "eslint ."
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.21.0",
     "@sparticuz/chromium": "^158.0.1",
+    "@tesseract.js-data/eng": "^1.0.0",
     "@vercel/blob": "^2.9.0",
     "pdfjs-dist": "^6.5.438",
-    "postgres": "^3.4.11"
+    "postgres": "^3.4.11",
+    "tesseract.js": "^7.0.0",
+    "tesseract.js-core": "^7.0.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0"
   },
   "overrides": {
     "zod": "^4.6.6"

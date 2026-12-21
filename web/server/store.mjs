@@ -2,12 +2,12 @@
  * Everything the web version keeps, in one private Vercel Blob store (BLOB_READ_WRITE_TOKEN):
  *
  *   users/<username>.json      one account: name, role, password hash, sign-in state
- *   settings/<name>.json       company details (overriding config/profiles.json), the Claude key
+ *   settings/<name>.json       company details (overriding config/profiles.json)
  *   copies/<key>.json          one customer copy: the PDF, its booking data, options and REPORT
  *
- * A copy is deleted 5 hours after it was made (the user's rule, 16 Dec 2026): it is refused from
- * then on, and sweepExpired() deletes it. With a database (web/server/db.mjs, DATABASE_URL) each
- * copy also has a booking record there, which stays when the PDF goes; the History lists those.
+ * A copy is deleted KEEP_PDF_DAYS after it was made (the user's rule): it is refused from then on, and
+ * sweepExpired() deletes it. With a database (web/server/db.mjs, DATABASE_URL) each copy also has
+ * a booking record there, kept for HISTORY_DAYS; the History lists those.
  *
  * Reads skip the CDN cache (useCache: false), so a change is seen at once, and updates are
  * conditional on the ETag that was read, so two people saving at once cannot overwrite each
@@ -15,7 +15,8 @@
  */
 import crypto from 'node:crypto';
 import { put, get, list, del, BlobPreconditionFailedError } from '@vercel/blob';
-import { dbOn, recordCopy, forgetCopy, expiredKeys, markPdfDeleted, listRecords, importOld, importDone, logDbError, KEEP_PDF_HOURS } from './db.mjs';
+import { DAY_MS, KEEP_PDF_DAYS } from '../../app/options.mjs';
+import { dbOn, recordCopy, forgetCopy, expiredKeys, markPdfDeleted, deleteOld, listRecords, logDbError } from './db.mjs';
 
 const PRIVATE = { access: 'private' };
 
@@ -51,7 +52,6 @@ async function writeJson(pathname, data, { etag = null, create = false } = {}) {
 export const USERNAME = /^[a-z0-9][a-z0-9.-]{1,31}$/;
 const userPath = (u) => `users/${u}.json`;
 const userCache = new Map();
-const USER_CACHE_MS = 20_000;
 
 /** The account, or null. maxAgeMs: accept a copy read this long ago (for the check on every request). */
 export async function getUser(username, { maxAgeMs = 0 } = {}) {
@@ -133,9 +133,8 @@ export function parseCopyKey(key) {
   return { key: m[0], at: new Date(REV - Number(m[1])).toISOString(), by: m[3], file: `${m[4]}.pdf` };
 }
 
-export const KEEP_PDF_MS = KEEP_PDF_HOURS * 60 * 60 * 1000;
-/** True once a copy is more than 5 hours old: its PDF is no longer given out, and is deleted. */
-export const pdfExpired = (info) => Date.now() - Date.parse(info.at) > KEEP_PDF_MS;
+/** True once a copy is past its days: its PDF is no longer given out, and is deleted. */
+export const pdfExpired = (info) => Date.now() - Date.parse(info.at) > KEEP_PDF_DAYS * DAY_MS;
 
 export async function saveCopy({ by, fileName, record, pdf }) {
   const base = fileName.replace(/\.pdf$/i, '').replace(/[^A-Za-z0-9_-]+/g, '-').slice(0, 160);
@@ -160,34 +159,14 @@ async function allBlobCopies() {
   return out;
 }
 
-const FILE_RE = /^(.*)_([^_]+)_(AIR|HOTEL|PKG)_(\d{2})([A-Za-z]{3})(\d{4})(?:-v\d+)?\.pdf$/;
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-
-/** What a copy's file name says (LASTNAME_PNR_AIR_20Dec2026.pdf), for copies made before the database. */
-function fileFacts(file) {
-  const m = FILE_RE.exec(file);
-  if (!m) return {};
-  const month = MONTHS.indexOf(m[5].toLowerCase()) + 1;
-  return {
-    lead_name: m[1].replace(/[-_]+/g, ' '),
-    reference: m[2] === 'NA' ? null : m[2],
-    booking_type: { AIR: 'AIR', HOTEL: 'HOTEL', PKG: 'PACKAGE' }[m[3]],
-    travel_date: month ? `${m[6]}-${String(month).padStart(2, '0')}-${m[4]}` : null,
-  };
-}
-
-let imported = false;
-
 /**
  * The History, newest first. From the database when there is one (q searches every copy there);
- * otherwise from the Blob store, where only copies younger than 5 hours are left.
+ * otherwise from the Blob store, which has only the copies whose PDF is still kept.
  */
 export async function listCopies({ cursor = undefined, limit = 50, q = '' } = {}) {
   if (dbOn()) {
     try {
-      if (!imported && !(await importDone())) await importOld(await allBlobCopies(), fileFacts);
-      imported = true;
-      return { ...(await listRecords({ cursor: cursor ?? null, limit, q })), records: true };
+      return await listRecords({ cursor: cursor ?? null, limit, q });
     } catch (e) {
       logDbError('history', e);
     }
@@ -196,7 +175,7 @@ export async function listCopies({ cursor = undefined, limit = 50, q = '' } = {}
   const page = await list({ prefix: 'copies/', limit, cursor: cursor && !cursor.startsWith('copies/') ? cursor : undefined });
   const items = page.blobs.map((b) => parseCopyKey(b.pathname)).filter((c) => c && !pdfExpired(c));
   items.sort((a, b) => (a.key < b.key ? -1 : 1));
-  return { items, cursor: page.hasMore ? page.cursor : null, records: false };
+  return { items, cursor: page.hasMore ? page.cursor : null };
 }
 
 export async function getCopy(key) {
@@ -216,8 +195,8 @@ export async function deleteCopy(key) {
 let lastSweep = 0;
 
 /**
- * Deletes the PDFs of copies more than 5 hours old; their records stay. With a database this is one
- * query, so it runs whenever the site is used (at most every 10 minutes). Listing the Blob store
+ * Deletes the PDFs past their days, and the records past theirs. With a database this is a few quick
+ * queries, so it runs whenever the site is used (at most every 10 minutes). Listing the Blob store
  * counts against its monthly allowance, so that happens only with all: true (the daily cleanup).
  */
 export async function sweepExpired({ all = false } = {}) {
@@ -227,6 +206,7 @@ export async function sweepExpired({ all = false } = {}) {
   if (dbOn()) {
     try {
       for (const k of await expiredKeys()) keys.add(k);
+      await deleteOld();
     } catch (e) {
       logDbError('sweep', e);
     }

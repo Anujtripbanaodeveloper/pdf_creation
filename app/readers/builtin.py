@@ -1,21 +1,26 @@
-"""The built-in readers (free, no Claude): one per supplier layout this project knows.
+"""Reads a supplier's PDF: the readers for the layouts this project knows, and the words of any other.
 
-    python -I app/readers/builtin.py <ticket.pdf> [--logos assets/airlines | --inline-logos] [--text]
+    python -I app/readers/builtin.py <ticket.pdf> [--logos assets/airlines | --inline-logos]
 
-Prints {"ok": true, "layout": "...", "job": {...}, "unused": [...]} or {"ok": false, "reason": "..."};
-with --text, also "text": the PDF's plain text, which the checks compare the booking with (one run
-instead of two on the PC).
+Prints {"text": "...", "job": {...}} when a reader knows the layout, or {"text": "...", "job": null,
+"pages": [...]} with every word and its place, for the general reader in the page (app/ui/reader/).
+A scan has no text: its pages come as pictures, under "images", for text recognition in the page.
 
-Each reader knows one layout from real samples and refuses anything unexpected, so a file it does not
-know is typed in by hand instead (or read by Claude, when it is connected). To add a layout: write a module with NAME, detect(text) and
-read(path, logos_dir, inline_logos) -> (job, unused), and add it to READERS.
+Each reader knows one layout from real samples and refuses anything unexpected; the general reader
+then reads the file. To add a layout: write a module with NAME, detect(text) and
+read(path, logos_dir, inline_logos) -> job, and add it to READERS.
 """
 
 import argparse
+import base64
+import io
 import json
 import logging
 import os
 import sys
+
+import pypdfium2
+import pypdfium2.raw as raw
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I leaves the script's folder off sys.path
 
@@ -29,72 +34,110 @@ from mmt import Refuse  # noqa: E402
 
 logging.getLogger("pdfminer").setLevel(logging.ERROR)
 
-
-class _MMT:
-    NAME = "MakeMyTrip e-ticket"
-    detect = staticmethod(lambda text: "E-Ticket" in text and "Booking Time" in text and "Airline PNR" in text)
-    read = staticmethod(mmt.read)
-
-
-READERS = [_MMT, flightticket, emirates, aix, cleartrip_hotel, tripbanao_hotel]
-KNOWN = (
-    "MakeMyTrip e-tickets, the agency portal's \"Flight Ticket\", Emirates \"Ticket & receipt\", Air India Express "
-    "itineraries, and Cleartrip and TripBanao hotel vouchers"
-)
+READERS = [mmt, flightticket, emirates, aix, cleartrip_hotel, tripbanao_hotel]
 
 
 def pdf_text(path):
-    """The PDF's plain text, to tell which reader knows it and to check the booking against it.
+    """The PDF's plain text: it tells which reader knows the file, and typed codes are looked up in it.
 
-    pypdfium2 gives it 5-10 times faster than pdfplumber (16 Dec 2026: 0.18 s against 0.8 s for a
-    4-page copy), so a file no reader knows opens at once. Its words come in the file's own order,
-    not sorted by position: fine for both uses (the checks ignore spaces and line breaks). The
-    readers still lay the page out with pdfplumber, and only when one of them knows the file.
+    pypdfium2 gives it 5-10 times faster than pdfplumber, in the file's own order and not sorted by
+    position. The readers lay the page out with pdfplumber only when one of them knows the file.
     """
+    doc = pypdfium2.PdfDocument(path)
     try:
-        import pypdfium2
+        pages = [doc[i].get_textpage().get_text_bounded() for i in range(len(doc))]
+    finally:
+        doc.close()
+    # pdfium marks a hyphen at a line break with \x02 (and some files with U+FFFE).
+    return "\n".join(pages).replace("\r\n", "\n").replace("\r", "\n").replace("\x02", "-").replace("\ufffe", "-").replace("\x00", "")
 
-        doc = pypdfium2.PdfDocument(path)
+
+MAX_LAYOUT_PAGES = 6
+MAX_SCAN_PAGES = 3
+
+
+def pdf_layout(path, max_pages=MAX_LAYOUT_PAGES):
+    """The PDF's words with their places, for the general reader in the page (app/ui/reader/).
+
+    [{"w", "h", "boxes": [[x0, y0, x1, y1, word], ...]}, ...], y from the top of the page. The words come
+    from pdfium's characters with their full (font) boxes, not the ink: some suppliers' files place every
+    letter on its own, and only the full boxes tell a gap between letters from a space.
+    """
+    doc = pypdfium2.PdfDocument(path)
+    pages = []
+    try:
+        for i in range(min(len(doc), max_pages)):
+            page = doc[i]
+            w, h = page.get_size()
+            tp = page.get_textpage()
+            words = []
+            cur = None
+            for k in range(tp.count_chars()):
+                code = raw.FPDFText_GetUnicode(tp.raw, k)
+                ch = "-" if code in (0x02, 0xFFFE) else chr(code) if code else ""
+                if not ch.strip():
+                    cur = None
+                    continue
+                left, bottom, right, top = tp.get_charbox(k, loose=True)
+                y0, y1 = h - top, h - bottom
+                size = y1 - y0
+                if size <= 0:
+                    continue
+                if cur and abs((y0 + y1) / 2 - (cur[1] + cur[3]) / 2) < 0.4 * size and -0.5 * size < left - cur[2] < 0.2 * size:
+                    cur[2] = max(cur[2], right)
+                    cur[1] = min(cur[1], y0)
+                    cur[3] = max(cur[3], y1)
+                    cur[4] += ch
+                else:
+                    cur = [left, y0, right, y1, ch]
+                    words.append(cur)
+            pages.append({"w": round(w, 1), "h": round(h, 1), "boxes": [[*(round(v, 1) for v in b[:4]), b[4]] for b in words]})
+    finally:
+        doc.close()
+    return pages
+
+
+def page_images(path, max_pages=MAX_SCAN_PAGES, width=1600):
+    """A scanned PDF's pages as JPEG data URLs, for text recognition in the page (it has no text to read)."""
+    doc = pypdfium2.PdfDocument(path)
+    out = []
+    try:
+        for i in range(min(len(doc), max_pages)):
+            page = doc[i]
+            scale = max(1.0, min(4.0, width / max(page.get_width(), 1)))
+            img = page.render(scale=scale, grayscale=True).to_pil()
+            buf = io.BytesIO()
+            img.save(buf, "JPEG", quality=85)  # as PNG, three noisy pages pass Vercel's 4.5 MB answer limit
+            out.append("data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii"))
+    finally:
+        doc.close()
+    return out
+
+
+def known_job(path, text, logos_dir=None, inline_logos=False):
+    """The booking from the first reader that knows the file, else None."""
+    for reader in READERS:
         try:
-            pages = [doc[i].get_textpage().get_text_bounded() for i in range(len(doc))]
-        finally:
-            doc.close()
-        # pdfium marks a hyphen at a line break with \x02 (and some files with U+FFFE).
-        return "\n".join(pages).replace("\r\n", "\n").replace("\r", "\n").replace("\x02", "-").replace("\ufffe", "-").replace("\x00", "")
-    except ImportError:
-        import pdfplumber
+            if reader.detect(text):
+                job = reader.read(path, logos_dir, inline_logos)
+                for p in (job.get("air") or {}).get("passengers") or []:
+                    for k in [k for k in p if k.startswith("_")]:
+                        p.pop(k)
+                return job
+        except Refuse:
+            return None
+        except Exception as e:  # an unexpected variant of the layout: the general reader takes it
+            print(f"[builtin] {reader.NAME} reader failed: {type(e).__name__}", file=sys.stderr)
+            return None
+    return None
 
-        with pdfplumber.open(path) as pdf:
-            return "\n".join((p.extract_text() or "") for p in pdf.pages)
 
-
-def read_any(path, logos_dir=None, inline_logos=False, text=None):
-    """{"ok": True, "layout", "job", "unused"} from the first reader that knows the file, else {"ok": False, "reason"}."""
-    if text is None:
-        try:
-            text = pdf_text(path)
-        except Exception:
-            return {"ok": False, "reason": "The PDF could not be opened."}
+def read_pdf(path, logos_dir=None, inline_logos=False):
+    text = pdf_text(path)
     if len(text.strip()) < 20:
-        return {"ok": False, "reason": "The PDF has no text (it is a scan or a photo). The built-in readers need the PDF as the supplier sent it."}
-    for r in READERS:
-        try:
-            if not r.detect(text):
-                continue
-        except Exception:
-            continue
-        try:
-            job, unused = r.read(path, logos_dir, inline_logos)
-        except Refuse as e:
-            return {"ok": False, "reason": f"It looks like a {r.NAME}, but: {e}"}
-        except Exception as e:  # an unexpected variant of the layout: let Claude read it instead
-            print(f"[builtin] {r.NAME} reader failed: {type(e).__name__}: {e}", file=sys.stderr)
-            return {"ok": False, "reason": f"It looks like a {r.NAME}, but the built-in reader could not read this variant."}
-        for p in (job.get("air") or {}).get("passengers") or []:
-            for k in [k for k in p if k.startswith("_")]:
-                p.pop(k)
-        return {"ok": True, "layout": r.NAME, "job": job, "unused": unused}
-    return {"ok": False, "reason": f"The free built-in reader knows only {KNOWN}, and this file is none of them."}
+        return {"text": "", "job": None, "images": page_images(path)}
+    job = known_job(path, text, logos_dir, inline_logos)
+    return {"text": text, "job": job} if job else {"text": text, "job": None, "pages": pdf_layout(path)}
 
 
 def main():
@@ -102,19 +145,9 @@ def main():
     ap.add_argument("pdf")
     ap.add_argument("--logos", help="folder for airline logos found on the ticket (assets/airlines)")
     ap.add_argument("--inline-logos", action="store_true", help="put airline logos into the job as data: URIs instead")
-    ap.add_argument("--text", action="store_true", help="also give the PDF's plain text")
     args = ap.parse_args()
-    text = None
-    if args.text:
-        try:
-            text = pdf_text(args.pdf)
-        except Exception:
-            text = ""
-    out = read_any(args.pdf, args.logos, args.inline_logos, text=text)
-    if args.text:
-        out["text"] = text
     sys.stdout.reconfigure(encoding="utf-8")
-    print(json.dumps(out, ensure_ascii=False, indent=2))
+    print(json.dumps(read_pdf(args.pdf, args.logos, args.inline_logos), ensure_ascii=False))
 
 
 if __name__ == "__main__":

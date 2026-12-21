@@ -1,6 +1,6 @@
 /**
- * Checks a finished customer copy by reading the PDF back: the web version of tools/verify.py,
- * for the server, where there is no Python with pdfplumber. Same checks, same result shape:
+ * Checks a finished customer copy by reading the PDF back, for the website and the PC window: the
+ * JavaScript version of tools/verify.py, which the command line uses. Same checks, same result shape:
  * every code is in the text exactly as written, no blocked supplier term is, every page says
  * "Page X of Y", no private-use characters, and which fonts the PDF embeds. No page previews:
  * the web page shows the PDF itself.
