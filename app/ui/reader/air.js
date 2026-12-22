@@ -2,6 +2,7 @@
 import { AIRLINES } from './airlines.js';
 import { AIRPORTS } from './airports.js';
 import { cellAt, cellText, confAt, findValues, paragraphs, squash, tablesIn, uniq, xAt } from './layout.js';
+import { readReceipt } from './receipt.js';
 import { HARD, LOW, addDays, airportsIn, baggageIn, datesIn, flightsIn, isoOf, nameKey, namesIn, passengerType, pnrIn, ticketIn, timesIn, weekdayFits, withYear } from './values.js';
 
 const NO_YEAR = 'The ticket prints no year: check it.';
@@ -477,7 +478,8 @@ function fareRules(rows) {
 /** The air part of the booking, or null when the document has no flight. mark(path, note) flags doubts. */
 export function readAir(rows, ref, mark) {
   const text = rows.map((r) => r.text).join('\n');
-  let flights = gdsFlights(rows, ref);
+  const receipt = readReceipt(rows);
+  let flights = receipt?.flights ?? gdsFlights(rows, ref);
   if (!flights.length) {
     const tokens = tokensOf(rows);
     flights = flightBlocks(rows, tokens).map((b) => readFlight(rows, tokens, b, ref, text));
@@ -489,13 +491,13 @@ export function readAir(rows, ref, mark) {
 
   const { journeys, type } = journeysOf(flights);
   const segments = journeys.flatMap((j) => j.segments);
-  const passengers = readPassengers(rows, flights);
+  const passengers = receipt?.passengers ?? readPassengers(rows, flights);
   // Printed once for the whole ticket: from its short labels, not from the sentences of its rules.
   const short = rows.flatMap((r) => r.cells.map((c) => c.t)).filter((t) => t.length <= 60).join('\n');
   const none = segments.every((s) => !s.baggage.checkin && !s.baggage.cabin);
   const bag = passengers.find((p) => p.bag)?.bag ?? (none ? baggageIn(short) : null);
   if (bag) for (const s of segments) s.baggage = { checkin: s.baggage.checkin ?? bag.checkin, cabin: s.baggage.cabin ?? bag.cabin };
-  const cabin = segments.every((s) => !s.cabin) && cabinIn(short);
+  const cabin = !receipt && segments.every((s) => !s.cabin) && cabinIn(short);
   if (cabin) for (const s of segments) s.cabin = cabin;
 
   const locator = /^\s*RP\/.*\s([A-Z0-9]{6})\s*$/m.exec(text)?.[1]; // the header line of a GDS booking
@@ -518,6 +520,7 @@ export function readAir(rows, ref, mark) {
   passengers.forEach((p, i) => {
     if (p.conf < LOW) mark(['air', 'passengers', i, 'last'], HARD);
     else if (p.split === 'glued') mark(['air', 'passengers', i, 'last'], 'Name and title are printed as one word: check them.');
+    else if (p.split === 'order') mark(['air', 'passengers', i, 'last'], 'Check which part is the last name.');
   });
 
   return {

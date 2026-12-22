@@ -44,6 +44,16 @@ The user's rules are in the master prompt, imported here:
 - When every journey has the same tickets and baggage, passenger details print once ("Passenger Details
   (Onward & Return)") with one Extras table across up to four flights. Otherwise they print per journey.
 
+- **Any PDF in, our layout out** (user, 22 Dec 2026: "whatever pdf you get you only need to change the
+  layout"). A ticket read completely skips step 2 and opens on step 3; doubts show there as one line.
+  Step 2 opens only when a copy cannot be made without a field.
+  - A status the source does not state prints "—", without a watermark, and the REPORT says so. It is
+    no longer asked for. Any stated status other than CONFIRMED still prints the watermark.
+  - A document with no booking (a tour plan, a quote) has the type `DOCUMENT`: its own text is
+    printed line by line (`reader/document.js`, `documentSections()` in render.mjs), less supplier
+    names, IDs and blocked terms. Its lines with a price are left out unless the price is
+    "From ticket" (SOURCE). Pictures and colours are not carried over.
+
 ## Workflow for a request
 
 1. **Check the request.** The price mode is required (HIDE | SOURCE | CUSTOM ₹amount
@@ -102,7 +112,7 @@ user asked for it to be rebuilt in Dec 2026 ("very complex … make it simple an
    look at it (a note under the field says why), and one line at the bottom counts them. Nothing
    else is shown: the user had the old information panel removed. Rare fields are under "More
    about …". "⋯" holds Undo all and Raw data.
-3. **Make copy.** Logo, price, Prepared for, notes, then Make (or Ctrl+Enter). The copy shows on the
+3. **Logo & price** (the user looked for the logo choice, so the step is named after it). Logo, price, Prepared for, notes, then Make (or Ctrl+Enter). The copy shows on the
    right. After a change the button says "Update the copy"; on the website that replaces the copy
    made earlier on the same screen.
 
@@ -136,6 +146,8 @@ The Claude API reader was removed (user, Dec 2026). Never send a ticket to an ou
   tables from words; `values.js` knows dates, times, names, codes and amounts; `air.js`,
   `hotel.js` and `booking.js` find the booking; `index.js` puts the job together.
   - It never guesses: what it does not find stays null, and doubts are marks on the field.
+  - `receipt.js` reads the airlines' own "Electronic ticket itinerary / receipt" (Air India), from a
+    PDF or a screenshot. The airport codes come from its fare calculation line.
   - A new rule must keep every sample layout right. Check with PDFs on this PC only.
 - **Known layouts** (`app/readers/`, each written from one real sample; each refuses anything
   unexpected, and the general reader then reads the file):
@@ -295,8 +307,8 @@ website.
 
 ## Job file format
 
-Top level: `request`, `type` (AIR_ONEWAY | AIR_RETURN | AIR_MULTICITY | HOTEL | PACKAGE; anything else
-means stop and ask), `booking_date` (`YYYY-MM-DDTHH:MM`), `issued` (date or null), `air` (AIR and
+Top level: `request`, `type` (AIR_ONEWAY | AIR_RETURN | AIR_MULTICITY | HOTEL | PACKAGE | DOCUMENT, with
+`document` {`title`, `blocks`}), `booking_date` (`YYYY-MM-DDTHH:MM`), `issued` (date or null), `air` (AIR and
 PACKAGE), `hotels` (HOTEL and PACKAGE), `source_price` (SOURCE only), `_report`, `_firewall`.
 
 - `request`: `company` ("A", the only profile; may be left out), `logo` (optional key), `price` (HIDE | SOURCE | CUSTOM),

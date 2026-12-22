@@ -16,9 +16,11 @@ const statusOf = (t) => STATUS.find(([re]) => re.test(t))?.[1] ?? null;
 export function readStatus(rows) {
   const named = findValue(rows, /\b(?:booking\s+|ticket\s+|reservation\s+)?status\b/i, (t) => (t.length < 60 ? statusOf(t) : null));
   if (named) return named.value;
-  for (const row of rows) {
+  for (const [k, row] of rows.entries()) {
     const told = /\byour\s+(?:booking|ticket|reservation|flight)\s+(?:is|has\s+been)\s+(\w+(?:\s\w+)?)/i.exec(row.text);
-    if (told && statusOf(told[1])) return statusOf(told[1]);
+    // "If your flight is cancelled …" is a rule, not this booking's status.
+    const rule = told && /\b(?:if|when|whenever|unless|once|should|in\s+case)\b/i.test(`${rows[k - 1]?.text ?? ''} ${row.text.slice(0, told.index)}`);
+    if (told && !rule && statusOf(told[1])) return statusOf(told[1]);
     for (const c of row.cells) {
       if (c.t.split(' ').length > 3 || /\b(?:free|policy|charges?|till|by|not)\b/i.test(c.t)) continue;
       const letters = c.t.replace(/\s/g, '');

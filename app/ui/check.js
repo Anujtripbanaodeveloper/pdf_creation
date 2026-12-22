@@ -1,5 +1,5 @@
 // Is a booking complete enough for a copy? The page asks as the person types, the server before it prints.
-const TYPES = ['AIR_ONEWAY', 'AIR_RETURN', 'AIR_MULTICITY', 'HOTEL', 'PACKAGE'];
+const TYPES = ['AIR_ONEWAY', 'AIR_RETURN', 'AIR_MULTICITY', 'HOTEL', 'PACKAGE', 'DOCUMENT'];
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/;
 
 export const isBlank = (v) => v === undefined || v === null || (typeof v === 'string' && v.trim() === '') || (Array.isArray(v) && v.length === 0);
@@ -8,12 +8,15 @@ export const listOf = (v) => (isBlank(v) ? [] : (Array.isArray(v) ? v : [v]).fil
 export const hasAir = (job) => /^(?:AIR|PACKAGE)/.test(String(job?.type ?? '').toUpperCase());
 export const hasHotel = (job) => /^(?:HOTEL|PACKAGE)$/.test(String(job?.type ?? '').toUpperCase());
 
+export const isDocument = (job) => String(job?.type ?? '').toUpperCase() === 'DOCUMENT';
+
 /** What would stop the copy or make it wrong, each with the field it is about: [{ path, text }]. */
 export function problemsIn(job) {
   if (!job || typeof job !== 'object' || Array.isArray(job)) return [{ path: [], text: 'There is no booking data.' }];
   const out = [];
   const need = (value, path, text) => isBlank(value) && out.push({ path, text });
   if (!TYPES.includes(String(job.type ?? '').toUpperCase())) out.push({ path: ['type'], text: 'Choose what this booking is.' });
+  if (isDocument(job) && !listOf(job.document?.blocks).length) out.push({ path: ['document'], text: 'The document has no text.' });
   if (hasAir(job)) {
     const air = job.air ?? {};
     if (!listOf(air.passengers).length) out.push({ path: ['air', 'passengers'], text: 'Add a passenger.' });

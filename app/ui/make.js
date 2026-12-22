@@ -1,6 +1,6 @@
 // Step 3: the logo and the price, then the customer copy and what to do with it.
 import { api, WEB } from './api.js';
-import { isBlank, listOf } from './check.js';
+import { isBlank, isDocument, listOf } from './check.js';
 import { $, $$, ask, button, closePanel, el, fill, moneyText, note, openPanel, stampText, toast } from './dom.js';
 import { jobToPrint } from './form.js';
 import { isAdmin, state } from './state.js';
@@ -8,7 +8,7 @@ import { isAdmin, state } from './state.js';
 const NAME_KEY = 'bnt.madeBy';
 
 /** What other screens do for this one. Set by main.js. */
-export const go = { newCopy: () => {}, settings: () => {}, history: () => {} };
+export const go = { newCopy: () => {}, check: () => {}, settings: () => {}, history: () => {} };
 
 // ---------------------------------------------------------------- who makes it (the website)
 
@@ -67,7 +67,7 @@ export function setOptions(request = null) {
     const radio = $$(`input[name="${name}"]`, form).find((r) => r.value === value && !r.disabled);
     if (radio) radio.checked = true;
   };
-  $('input[value="SOURCE"]', form).disabled = !state.job.source_price;
+  $('input[value="SOURCE"]', form).disabled = !state.job.source_price && !isDocument(state.job);
   pick('logo', request?.logo ?? state.status.company.defaultLogo);
   if (request) {
     pick('price', request.price);
@@ -82,6 +82,7 @@ export function setOptions(request = null) {
 
 function priceText({ price, amount: typedAmount, gst: typedGst, gstMode }) {
   const [amount, gst] = [amountOf(typedAmount), amountOf(typedGst)];
+  if (isDocument(state.job) && price !== 'CUSTOM') return price === 'SOURCE' ? 'Prints the prices as the document has them.' : 'Lines with a price are left out. Choose “From ticket” to keep them.';
   if (price === 'SOURCE') {
     const { total, currency } = state.job.source_price;
     return `Prints ${isBlank(total) ? '—' : moneyText(total, currency ?? 'INR')}, the fare on the supplier’s ticket.`;
@@ -145,7 +146,8 @@ export function drawCopy() {
   const r = state.result;
   $('#copyBar').hidden = !r;
   if (!r) {
-    fill($('#copyNotes'));
+    const doubts = $('#left').classList.contains('doubt') && $('#left').textContent;
+    fill($('#copyNotes'), doubts ? note('warn', `${doubts}. `, button('Look at them', () => go.check(), 'link')) : null);
     fill($('#copy'), el('div', { class: 'empty-copy' }, el('div', { class: 'sheet', 'aria-hidden': 'true' }, Array.from({ length: 7 }, () => el('i'))), el('p', {}, 'The copy appears here.')));
     return;
   }

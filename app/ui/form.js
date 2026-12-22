@@ -1,6 +1,6 @@
 // Step 2: the booking as a form. Everything the reader found is filled in; what is needed and missing is
 // red, what it was not sure of is yellow. Every value can be changed.
-import { hasAir, hasHotel, isBlank, listOf, notInSource, problemsIn } from './check.js';
+import { hasAir, hasHotel, isBlank, isDocument, listOf, notInSource, problemsIn } from './check.js';
 import { $, $$, ask, button, dateText, el, fill } from './dom.js';
 import { field, pathOf, readField } from './fields.js';
 import { getAt, setAt, state } from './state.js';
@@ -61,6 +61,7 @@ export function jobToPrint() {
   const job = structuredClone(state.job);
   if (!hasAir(job)) delete job.air;
   if (!hasHotel(job)) delete job.hotels;
+  if (!isDocument(job)) delete job.document;
   return job;
 }
 
@@ -262,6 +263,7 @@ export function drawForm() {
   const kind = kindOf(job);
   for (const b of $$('#kind button')) b.setAttribute('aria-pressed', String(b.dataset.value === kind));
   fill($('#form'),
+    isDocument(job) ? card('Not a ticket', el('p', { class: 'hint' }, 'Its text is printed as it is, in our layout. If it is a ticket, choose Flight or Hotel above.')) : null,
     hasAir(job) ? [bookingCard(job), flightsCard(job.air), passengersCard(job.air)] : null,
     hasHotel(job) ? [...job.hotels.map((h, i) => hotelCard(job, h, i)), addButton('Another hotel', () => {
       job.hotels = [...job.hotels, NEW.hotel()];
@@ -294,15 +296,8 @@ const TITLES = {
   },
 };
 
-/** What is still needed before the next step: [{ path, text }]. A copy also needs its status chosen. */
-export function missing() {
-  const job = state.job;
-  if (!job) return [];
-  const out = problemsIn(jobToPrint());
-  if (hasAir(job) && isBlank(job.air?.status)) out.push({ path: ['air', 'status'], text: 'Is the booking confirmed?' });
-  if (hasHotel(job)) listOf(job.hotels).forEach((h, i) => isBlank(h.status) && out.push({ path: ['hotels', i, 'status'], text: 'Is the booking confirmed?' }));
-  return out;
-}
+/** What a copy cannot be made without: [{ path, text }]. Anything else that is empty prints as “—”. */
+export const missing = () => (state.job ? problemsIn(jobToPrint()) : []);
 
 const HELPFUL = /^(?:\["air","pnr"\]|\["hotels",\d+,"confirmation_no"\])$/;
 const typed = new Set(); // paths the person has typed in

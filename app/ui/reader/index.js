@@ -8,6 +8,7 @@
  */
 import { readAir } from './air.js';
 import { readBookingDate, readFare, readStatus, supplierDetails } from './booking.js';
+import { readDocument } from './document.js';
 import { readHotel } from './hotel.js';
 import { rowsFromPages, rowsFromText } from './layout.js';
 import { datesIn, isoOf } from './values.js';
@@ -18,7 +19,8 @@ const SOURCES = { pdf: 'the PDF', image: 'the screenshot', text: 'the text' };
 
 /**
  * input: { pages: [{ boxes, ocr }], text }, either or both. supplierNames: config/firewall.json's list.
- * → { job, marks: { '["air","pnr"]': note }, text }. job.type is null when no booking was found.
+ * → { job, marks: { '["air","pnr"]': note }, text }. Without a booking in it, job.type is DOCUMENT and
+ * job.document holds its own text; job.type is null when there is hardly any text.
  */
 export function read({ pages = [], text: typed = '' }, { supplierNames = [], source = 'pdf', today = new Date().toISOString().slice(0, 10) } = {}) {
   const rows = [...rowsFromPages(pages), ...rowsFromText(typed, pages.length)];
@@ -36,6 +38,10 @@ export function read({ pages = [], text: typed = '' }, { supplierNames = [], sou
   const job = { type: null, booking_date: booked ?? issued, issued: null };
   if (air) Object.assign(job, { type: air.type, air: air.air });
   if (hotel) Object.assign(job, { type: air ? 'PACKAGE' : 'HOTEL', hotels: [hotel] });
+  if (!job.type) {
+    const document = readDocument(rows);
+    if (document) Object.assign(job, { type: 'DOCUMENT', document });
+  }
   const status = readStatus(rows);
   if (air) air.air.status ??= status;
   else if (hotel) hotel.status = status;

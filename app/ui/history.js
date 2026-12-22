@@ -4,7 +4,7 @@ import { $, ask, button, dateText, el, fill, note, stampText, toast } from './do
 import { copyUrl } from './make.js';
 import { state } from './state.js';
 
-const KIND = { AIR: 'Flight', HOTEL: 'Hotel', PACKAGE: 'Flight + hotel' };
+const KIND = { AIR: 'Flight', HOTEL: 'Hotel', PACKAGE: 'Flight + hotel', DOCUMENT: 'Document' };
 
 let items = [];
 let cursor = null;

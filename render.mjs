@@ -37,7 +37,7 @@ const GAP_BELOW_HEADER = 4;
 const GAP_ABOVE_FOOTER = 3.5;
 const PX_PER_MM = 96 / 25.4;
 
-const TYPES = ['AIR_ONEWAY', 'AIR_RETURN', 'AIR_MULTICITY', 'HOTEL', 'PACKAGE'];
+const TYPES = ['AIR_ONEWAY', 'AIR_RETURN', 'AIR_MULTICITY', 'HOTEL', 'PACKAGE', 'DOCUMENT'];
 const PRICE_MODES = ['HIDE', 'SOURCE', 'CUSTOM'];
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -235,7 +235,9 @@ function terminal(t) {
 const terminalText = (t) => (/^T\w{1,3}$/.test(t) ? `Terminal ${t.slice(1)}` : t);
 
 function statusOf(raw) {
-  const text = blank(raw) ? 'STATUS NOT STATED' : upper(raw);
+  // Not stated in the source: it prints as "—", with no badge and no watermark.
+  if (blank(raw)) return { text: 'not stated in the source', label: DASH, tone: 'neutral', ok: true, unknown: true };
+  const text = upper(raw);
   const tone = text === 'CONFIRMED' ? 'green' : text.startsWith('CANCEL') ? 'red' : 'amber';
   return { text, label: titleCase(text), tone, ok: text === 'CONFIRMED' };
 }
@@ -491,8 +493,8 @@ function bookingSummary(kind, model, job, ctx) {
   if (issued && (!booked || issued.day !== booked.day)) bookedCell += `<div class="sub">Issued: ${fmtDate(issued)}</div>`;
   if (!issued) ctx.omit('Issue date (not in the source)');
   const st = model.overall;
-  const statusCell = pill(esc(st.label), st.tone);
-  const confs = (model.hotels ?? []).map((h) => h.confirmation_no).filter((v) => !blank(v)).map(String);
+  const statusCell = st.unknown ? ctx.dash('Booking status', 'booking summary') : pill(esc(st.label), st.tone);
+  const confs = (model.hotels ?? []).map((h) => h.confirmation_no).filter((v) => !blank(v)).flatMap((v) => String(v).split(/,\s+/));
   let cols;
   if (kind === 'AIR') {
     const tripType = model.air.air.trip_type ?? { AIR_ONEWAY: 'One way', AIR_RETURN: 'Return', AIR_MULTICITY: 'Multi-city' }[job.type];
@@ -755,7 +757,7 @@ function hotelSections(model, ctx, pal) {
     ].filter(Boolean);
     const payMode = upper(h.payment?.mode);
     const chips = [
-      !h._status.ok || many ? `<span class="chip ${h._status.tone}">${esc(h._status.label)}</span>` : '',
+      !h._status.unknown && (!h._status.ok || many) ? `<span class="chip ${h._status.tone}">${esc(h._status.label)}</span>` : '',
       payMode === 'PREPAID' ? '<span class="chip neutral">Prepaid</span>' : payMode === 'PAY_AT_HOTEL' ? '<span class="chip amber">Pay at hotel</span>' : '',
     ].join('');
     const inTime = clock(h.checkin?.time);
@@ -847,6 +849,67 @@ function fareSection(job, model, ctx) {
     }
   }
   return section('FARE DETAILS', blocks);
+}
+
+// ---------------------------------------------------------------- any other document, as it is
+
+const PRICE = /(?:₹|\bRs\b\.?|\bINR\b|\bUSD\b|\bAED\b|\bEUR\b|\bGBP\b|\bSGD\b|\bTHB\b|[$€£฿])\s*\d|\d\s*(?:\/-|₹|INR\b)|\b(?:price|cost|total|fare|amount|rate)\b[^.]{0,40}\b\d{1,3}(?:,\d{2,3})+\b/i;
+const CONDITION = /cancel|refund|penalt|amend|no.?show|date change/i; // these keep their amounts, whatever the price mode
+const ID_LABEL = /\b(?:booking|trip|itinerary|order|transaction|voucher|quote)\s*(?:id|ref(?:erence)?|no\.?|number)\b/i;
+
+/** The document's own lines in our layout, less the supplier's details and (price HIDE or CUSTOM) its prices. */
+function documentSections(job, ctx, terms, names) {
+  const blocked = terms.filter((t) => t.trim()).map(termPattern);
+  const keepPrices = upper(job.request.price) === 'SOURCE';
+  const removed = [];
+  let prices = 0;
+  // "our TripBanao representative" → "our representative": only a name before another word can go alone.
+  const unnamed = (text) => names.filter((n) => n.trim()).reduce((s, n) => s.replace(new RegExp(`${termPattern(n).source}\\s+(?=[A-Za-z])`, 'gi'), ''), String(text));
+  const clearOf = (text) => !ID_LABEL.test(text) && !blocked.some((re) => re.test(text));
+  const allowed = (text) => {
+    if (!clearOf(text)) {
+      removed.push(text.length > 90 ? `${text.slice(0, 90)}…` : text);
+      return false;
+    }
+    if (keepPrices || CONDITION.test(text) || !PRICE.test(text)) return true;
+    prices += 1;
+    return false;
+  };
+  const html = [];
+  for (const raw of list(job.document?.blocks)) {
+    const b = { ...raw, h: raw.h && unnamed(raw.h), p: raw.p && unnamed(raw.p) };
+    if (b.h) {
+      if (allowed(b.h)) html.push({ head: true, html: b.big ? `<div class="section">${band(esc(b.h))}</div>` : `<div class="inner"><div class="doc-h">${esc(b.h)}</div></div>` });
+    } else if (b.p) {
+      // Sentence by sentence, so one supplier name does not take the whole paragraph with it.
+      const text = String(b.p).split(/(?<=[.!?])(?<!\b(?:Rs|No|Nos|Mr|Mrs|Ms|Dr|St|approx)\.)\s+(?=[A-Z0-9])/i).filter(allowed).join(' ');
+      // A name can also stand across two sentences.
+      if (text && !blocked.some((re) => re.test(text))) html.push({ html: `<div class="keep inner"><p class="doc-p">${esc(text)}</p></div>` });
+    } else {
+      // The supplier's cells go one by one; a price takes its whole line.
+      const cells = list(b.cells).map(([x, t]) => [Number(x), unnamed(t)]).filter((c) => clearOf(c[1]) || allowed(c[1]));
+      if (!cells.length || !allowed(cells.map((c) => c[1]).join(' '))) continue;
+      const widths = cells.map((c, i) => Math.max(0.01, (cells[i + 1]?.[0] ?? 1) - c[0]));
+      const columns = [Math.max(0, cells[0][0]), ...widths].map((w) => `minmax(0,${w.toFixed(3)}fr)`).join(' ');
+      html.push({ html: `<div class="keep inner"><div class="doc-row" style="grid-template-columns:${columns}"><span></span>${cells.map((c) => `<span>${esc(c[1])}</span>`).join('')}</div></div>` });
+    }
+  }
+  if (!html.length) fail('Nothing of this document is left to print.');
+  const gone = [...new Set(removed)];
+  if (gone.length) ctx.warn(`Left out as supplier details: ${gone.join(' | ')}`);
+  if (prices) ctx.warn(`${prices} line(s) with a price were left out. Look through the copy: a price written without a currency sign can remain.`);
+  ctx.warn('This is not a ticket or voucher the reader knows, so its text was printed as it is. Pictures and colours in it are not carried over.');
+  // A heading stays with what follows it.
+  const out = [];
+  let heads = '';
+  for (const b of html) {
+    if (b.head) heads += b.html;
+    else {
+      out.push(heads ? `<div class="keep">${heads}${b.html}</div>` : b.html);
+      heads = '';
+    }
+  }
+  return [...out, heads];
 }
 
 function collectNotes(job, model, ctx) {
@@ -1093,6 +1156,11 @@ function css(pal) {
   .payhotel { margin: 2.6mm 5mm 0; border: 1pt solid #F59E0B; background: #FFFBEB; color: #B45309; border-radius: 1.6mm; padding: 2.2mm 3.5mm; font-size: 9.5pt; }
   .section > .keep > .payhotel:first-of-type { margin-top: 3mm; }
 
+  .doc-h { color: var(--brand); font-weight: 700; font-size: 10.5pt; margin: 3mm 0 .8mm; }
+  .doc-p { margin: 1.4mm 0; font-size: 9.3pt; color: #374151; line-height: 1.5; }
+  .doc-row { display: grid; padding: .6mm 0; font-size: 9.1pt; color: #374151; overflow-wrap: anywhere; }
+  .doc-row > span:not(:last-child) { padding-right: 2mm; }
+
   .bullets { padding-top: 2.6mm; }
   .bullets ul { margin: 0; padding-left: 4.4mm; }
   .bullets li { color: #4B5563; font-size: 9pt; line-height: 1.55; margin: .7mm 0; }
@@ -1115,31 +1183,35 @@ function buildDocument(job, profiles, ctx, opts) {
   if (!PRICE_MODES.includes(price)) fail('Price mode is missing or unknown: ask the user for HIDE, SOURCE or CUSTOM.');
   const profile = resolveProfile(profiles, job.request, opts.sample);
   const pal = profile.palette;
-  const kind = job.type.startsWith('AIR') ? 'AIR' : job.type === 'HOTEL' ? 'HOTEL' : 'PKG';
+  const kind = job.type.startsWith('AIR') ? 'AIR' : job.type === 'HOTEL' ? 'HOTEL' : job.type === 'DOCUMENT' ? 'DOC' : 'PKG';
 
   const model = {};
-  if (kind !== 'HOTEL') model.air = prepareAir(job, ctx);
-  if (kind !== 'AIR') model.hotels = prepareHotels(job, ctx);
+  if (kind === 'AIR' || kind === 'PKG') model.air = prepareAir(job, ctx);
+  if (kind === 'HOTEL' || kind === 'PKG') model.hotels = prepareHotels(job, ctx);
   const statuses = [model.air?.status, ...(model.hotels ?? []).map((h) => h._status)].filter(Boolean);
-  model.overall = statuses.find((s) => s.tone === 'red') ?? statuses.find((s) => !s.ok) ?? statuses[0];
+  model.overall = statuses.find((s) => s.tone === 'red') ?? statuses.find((s) => !s.ok) ?? statuses.find((s) => s.unknown) ?? statuses[0] ?? { ok: true };
+  if (model.overall.unknown) ctx.warn('The source does not say whether the booking is confirmed: the status prints as "—".');
   for (const s of statuses) if (!s.ok) ctx.warn(`Status is ${s.text}, not CONFIRMED: the copy carries a "NOT CONFIRMED" watermark.`);
   collectNotes(job, model, ctx);
 
   const sections = [];
   if (model.air) sections.push(...journeySections(model, ctx, pal));
   if (model.hotels) sections.push(...hotelSections(model, ctx, pal));
-  sections.push(fareSection(job, model, ctx));
+  if (kind === 'DOC') sections.push(...documentSections(job, ctx, opts.terms, opts.names));
+  if (kind !== 'DOC' || price === 'CUSTOM') sections.push(fareSection(job, model, ctx));
   sections.push(notesSection(ctx));
-  sections.push(infoSection(model, ctx, kind));
+  if (kind !== 'DOC') sections.push(infoSection(model, ctx, kind));
 
   // File name: <LASTNAME>_<PNR or ConfNo>_<AIR|HOTEL|PKG>_<travel date>.pdf
   const firstGuests = list(model.hotels?.[0]?._rooms?.[0]?.guests);
   const lead = model.air ? model.air.pax.find((p) => upper(p.type) === 'ADT') ?? model.air.pax[0] : firstGuests.find((g) => g?.lead) ?? firstGuests[0];
   const leadLast = typeof lead === 'string' ? lead.split(/[\s/]+/)[0] : lead?.last;
-  const ref = kind === 'HOTEL' ? model.hotels[0].confirmation_no : model.air.pnrs[0];
-  const start = model.air ? model.air.segs[0]._dep : model.hotels[0]._in;
+  const ref = model.air ? model.air.pnrs[0] : model.hotels?.[0].confirmation_no;
+  const start = model.air ? model.air.segs[0]._dep : model.hotels?.[0]._in;
   const clean = (s) => upper(s).replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '') || 'NA';
-  const fileName = `${clean(leadLast)}_${clean(ref)}_${kind}_${start ? fileDate(start) : 'NODATE'}.pdf`;
+  const title = opts.terms.some((t) => t.trim() && termPattern(t).test(String(job.document?.title))) ? '' : job.document?.title;
+  const today = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10); // the date in India
+  const fileName = kind === 'DOC' ? `${clean(title).slice(0, 40)}_DOC_${fileDate(when(today, 'today'))}.pdf` : `${clean(leadLast)}_${clean(ref)}_${kind}_${start ? fileDate(start) : 'NODATE'}.pdf`;
 
   const wmParts = [];
   if (profile.sample) wmParts.push('SAMPLE');
@@ -1147,7 +1219,7 @@ function buildDocument(job, profiles, ctx, opts) {
   const wm = wmParts.join(' – ');
   const wmSize = wm ? Math.min(64, Math.round(900 / wm.length)) : 0;
   const fonts = fontFaces();
-  const docTitle = { AIR: 'E-Ticket', HOTEL: 'Hotel Voucher', PKG: 'Travel Package' }[kind];
+  const docTitle = { AIR: 'E-Ticket', HOTEL: 'Hotel Voucher', PKG: 'Travel Package', DOC: 'Travel Document' }[kind];
   const head = headerInner(profile, dataUri(profile.logoPath), docTitle);
   const foot = footerInner(profile);
 
@@ -1155,7 +1227,7 @@ function buildDocument(job, profiles, ctx, opts) {
 <style>${fonts.page}${css(pal)}</style></head><body>
 ${wm ? `<div class="wm${model.overall.ok ? ' sample' : ''}" style="font-size:${wmSize}pt">${esc(wm)}</div>` : ''}
 <div class="measure" id="m-head">${head}</div><div class="measure" id="m-foot">${foot}</div>
-${bookingSummary(kind, model, job, ctx)}
+${kind !== 'DOC' ? bookingSummary(kind, model, job, ctx) : blank(job.request.customer) ? '' : `<div class="inner prepared"><span class="muted">Prepared for:</span> <b>${esc(job.request.customer)}</b></div>`}
 ${sections.join('\n')}
 </body></html>`;
 
@@ -1165,7 +1237,7 @@ ${sections.join('\n')}
     model.air.pax.forEach((p) => list(p.eticket).forEach((t) => codes.push({ label: `Ticket no. (passenger ${p._n})`, value: String(t) })));
     model.air.segs.forEach((s) => !blank(s.flight) && codes.push({ label: 'Flight number', value: String(s.flight) }));
   }
-  (model.hotels ?? []).forEach((h) => !blank(h.confirmation_no) && codes.push({ label: `Confirmation no. (${h._label})`, value: String(h.confirmation_no) }));
+  (model.hotels ?? []).forEach((h) => !blank(h.confirmation_no) && String(h.confirmation_no).split(/,\s+/).forEach((value) => codes.push({ label: `Confirmation no. (${h._label})`, value })));
 
   return {
     html,
@@ -1577,8 +1649,8 @@ export async function renderJob(job, { out = path.join(ROOT, 'output'), sample =
   profiles ??= loadProfiles();
   const firewall = readJson(path.join(ROOT, 'config', 'firewall.json'), 'firewall');
   const ctx = new Ctx();
-  const doc = buildDocument(job, profiles, ctx, { sample });
   const terms = blockedTerms(firewall, job);
+  const doc = buildDocument(job, profiles, ctx, { sample, terms, names: [...list(firewall.supplier_names), ...list(job._firewall).filter((t) => /^[A-Za-z .-]+$/.test(t))].map(String) });
   firewallCheck(doc, terms);
   doc.firewallTerms = terms.length;
 

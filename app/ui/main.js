@@ -82,7 +82,7 @@ async function read(items) {
     if (booking.job.type) open(booking);
     else {
       state.asRead = booking.job;
-      fill($('#readProblem'), note('warn', 'No flight or hotel booking was found in it. Try a larger or clearer screenshot, or type the booking in while you look at it. ', button('Type it in', byHand, 'link')));
+      fill($('#readProblem'), note('warn', 'Hardly any text was found in it. Try a larger or clearer screenshot, or type the booking in while you look at it. ', button('Type it in', byHand, 'link')));
     }
   } catch (e) {
     if (!e.handled) fill($('#readProblem'), note('bad', e.message || 'It could not be read.'));
@@ -102,7 +102,8 @@ function open({ job, marks = {}, text = null, request = null, result = null }) {
   drawSource();
   drawChoices();
   drawCopy();
-  show(result ? 3 : 2);
+  // A ticket that was read completely needs nothing more: straight to the logo and price.
+  show(result || (state.items.length && !missing().length) ? 3 : 2);
 }
 
 /** Starts an empty booking; a file that could not be read stays beside it. */
@@ -294,6 +295,10 @@ function wire() {
 function connect() {
   Object.assign(go, {
     newCopy,
+    check: () => {
+      show(2);
+      goToFirst();
+    },
     settings: openSettings,
     history: () => {
       forget();

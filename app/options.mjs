@@ -48,6 +48,6 @@ export function buildRequest(options, company, job) {
     if (gst !== null && !(gst >= 0 && gst <= 1e9)) throw new OptionsError('GST must be an amount, or left empty.');
     request.custom = { amount, gst, gst_mode: o.gstMode === 'extra' ? 'extra' : 'included' };
   }
-  if (price === 'SOURCE' && !job?.source_price) throw new OptionsError('This ticket shows no fare. Choose another price.');
+  if (price === 'SOURCE' && !job?.source_price && job?.type !== 'DOCUMENT') throw new OptionsError('This ticket shows no fare. Choose another price.');
   return request;
 }
