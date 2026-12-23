@@ -11,43 +11,49 @@ The user's rules are in the master prompt, imported here:
 
 ## Decisions that refine the master prompt
 
-- **Layout:** the user chose `reference/format-reference_BOM-DXB.pdf` (a supplier agent e-ticket) as the
-  format every output must follow. Our branding replaces the supplier's. The user plans further
-  format changes: apply them to `render.mjs` and record each one here.
-- **Logos:** company A (BookNtravel) has two logos the user picks per copy: `A_LOGO_1` = BookNtravel
-  (default), `A_LOGO_2` = MagicFares. MagicFares is the same company (user, 15 Dec 2026). Its
-  copies show the MagicFares logo, and the name MagicFares in the header and footer (user, 16 Dec
-  2026; the logo's `name` in config/profiles.json). The address, phone, email, website, GSTIN and
-  colours stay BookNtravel's. Don't give A_LOGO_2 its own colours.
+- **Layout** (user, 23 Dec 2026: "i need in that exact format"): the user's own ticket design, measured
+  from "Final Ticket Copy.pdf" (a real passenger's data: not kept in the project). It replaced the
+  layout of `reference/format-reference_BOM-DXB.pdf`. Navy and gold for both logos; a dark strip (lead
+  passenger, airline PNR, booking ID), one card per flight, passenger table, fare strip, important
+  information in two columns, navy footer. Hotels, packages and documents use the same parts.
+  Don't change its look without being asked.
+  - Where the master prompt differs, this format wins: no address, GSTIN, emergency number or
+    footer note; no "customer copy" words; names as `Mr Rohan Sharma`; `₹ 6,901.60` and `₹ 52,696`
+    (paise only when there are some); "Page X of Y" only on copies of two pages or more.
+  - Choices in step 3: with booking date (default) or without (`request.show_booking_date: false`);
+    without price (default), with price (SOURCE) or my price (CUSTOM); "Your booking ID"
+    (`request.booking_id`: without one that box shows the booking status); "Booking contact"
+    (`request.customer`, printed under the fare).
+  - No seat or meal in the source prints as "Not selected" and "Meal: N/A", as in the user's sample.
+  - The barcode column prints only when the supplier's PDF has one airline barcode for each passenger
+    (`barcodes()` in builtin.py → `passenger.barcode`). Never generate one. These PDF417 codes hold
+    only the name, PNR and flight. Screenshots carry none over.
+- **Logos:** the user picks one per copy: `A_LOGO_1` = BookNtravel (default), `A_LOGO_2` = MagicFares
+  (the same company). A logo's own name, tagline, phone and website in config/profiles.json come
+  before the company's. MagicFares has all of them from the user's sample. BookNtravel's phone
+  and website are optional: an empty one is left out of the footer. There is no SAMPLE watermark
+  or mode any more (user, 23 Dec 2026: "remove the sample thing"). Don't ask for these details.
 - **One company:** there is no company B (user, 15 Dec 2026), so ignore the master prompt's Profile B.
   Every copy is company A (BookNtravel), and the request only picks the logo. A request that says
   "MagicFares" means company A with logo `A_LOGO_2`.
 - **Defaults still to confirm with the user** (see "Open items"): CUSTOM "+ GST" means GST is included in
   the amount; the file-name date is the travel start date.
-- **Terms & conditions** (user, 16 Dec 2026). The company's own terms are kept in
+- **Terms & conditions** (user, 16 Dec 2026; domestic list from the user's format, 23 Dec 2026). The company's own terms are kept in
   `config/terms.json`: `air_domestic` and `air_international` (the user's text), and `hotel`
   (Claude's draft, approved by the user). They print word for word under Important Information.
-  The flight terms appear under "Terms & Conditions (Domestic | International)", in place of the
-  master prompt's fixed air bullets. The ticket's own fare rules follow them ("Cancellation /
-  change on this ticket"), then its info lines.
+  The ticket's own fare rules follow in a card of their own ("Rules of this ticket"), left out when
+  there are none.
   - `air.international` decides which list prints. When it is null, the airport codes decide:
     any airport outside India means international.
   - The REPORT warns when the setting and the airports disagree. The Indian airport list is in
     render.mjs and app/readers/mmt.py (the other Python readers use mmt.py's); keep the two the same.
-  - Hotel terms print once ("Terms & Conditions", or "Hotel · Terms & Conditions" in a package). Each
-    hotel follows under its own name: check-in and check-out times, its cancellation policy as the
-    source states it, and its ID and other rules.
-  - These long lists may run on to the next page between points (`flowList()`): the heading
-    stays with the first two points, and no point is split.
-- Passenger names print as `LAST / First Title` (master prompt section 7), not in the reference's
-  "Title FIRST LAST" style.
-- When every journey has the same tickets and baggage, passenger details print once ("Passenger Details
-  (Onward & Return)") with one Extras table across up to four flights. Otherwise they print per journey.
+  - Hotel terms print once; each hotel's own cancellation policy and rules follow under "Hotel policy".
+  - A list longer than about 3,000 characters may run on to the next page (`infoCard()`); others stay whole.
 
 - **Any PDF in, our layout out** (user, 22 Dec 2026: "whatever pdf you get you only need to change the
   layout"). A ticket read completely skips step 2 and opens on step 3; doubts show there as one line.
   Step 2 opens only when a copy cannot be made without a field.
-  - A status the source does not state prints "—", without a watermark, and the REPORT says so. It is
+  - A status the source does not state prints "—" in the top strip, without a watermark, and the REPORT says so. It is
     no longer asked for. Any stated status other than CONFIRMED still prints the watermark.
   - A document with no booking (a tour plan, a quote) has the type `DOCUMENT`: its own text is
     printed line by line (`reader/document.js`, `documentSections()` in render.mjs), less supplier
@@ -77,7 +83,7 @@ service: they hold passengers' personal data.
 ## Commands
 
 ```
-node render.mjs <job.json> [--sample] [--logo <key>] [--out <dir>] [--keep-html] [--no-verify]
+node render.mjs <job.json> [--logo <key>] [--out <dir>] [--keep-html] [--no-verify]
 python -I tools/extract.py <file.pdf | image> [--out work/<name>]
 python -I tools/verify.py <copy.pdf> --spec <spec.json> --previews work/previews --json   (render.mjs runs this)
 node app/server.mjs [--open] [--stay]                       (the window; the desktop shortcut runs it with --open)
@@ -88,9 +94,7 @@ node web/build.mjs && node --env-file=<token file> web/dev.mjs   (the website on
 node web/set-database-url.mjs --ref <supabase project ref>  (after a database password reset: saves DATABASE_URL in Vercel, redeploys)
 ```
 
-- `--sample` builds a preview even while the company profile still has `{{…}}` placeholders. Gaps
-  print as `[Phone]` etc. and the copy is watermarked SAMPLE. **Never deliver a SAMPLE copy.**
-- Exit codes: 0 = done; 2 = STOPPED (unfilled profile, missing price mode, unknown type, or a
+- Exit codes: 0 = done; 2 = STOPPED (missing price mode, unknown type, or a
   supplier term found before printing: no PDF is written); 3 = the PDF failed verification; 1 = crash.
 - The output name is `<LASTNAME>_<PNR or ConfNo>_<AIR|HOTEL|PKG>_<DDMonYYYY>.pdf`. If that file is open
   in a PDF viewer, `-v2` is added.
@@ -112,7 +116,8 @@ user asked for it to be rebuilt in Dec 2026 ("very complex … make it simple an
    look at it (a note under the field says why), and one line at the bottom counts them. Nothing
    else is shown: the user had the old information panel removed. Rare fields are under "More
    about …". "⋯" holds Undo all and Raw data.
-3. **Logo & price** (the user looked for the logo choice, so the step is named after it). Logo, price, Prepared for, notes, then Make (or Ctrl+Enter). The copy shows on the
+3. **Logo & price** (the user looked for the logo choice, so the step is named after it). Logo, booking
+   date, price, booking ID, booking contact, notes, then Make (or Ctrl+Enter). The copy shows on the
    right. After a change the button says "Update the copy"; on the website that replaces the copy
    made earlier on the same screen.
 
@@ -146,6 +151,7 @@ The Claude API reader was removed (user, Dec 2026). Never send a ticket to an ou
   tables from words; `values.js` knows dates, times, names, codes and amounts; `air.js`,
   `hotel.js` and `booking.js` find the booking; `index.js` puts the job together.
   - It never guesses: what it does not find stays null, and doubts are marks on the field.
+  - `own.js` reads our own flight copies (and the user's sample) when they are uploaded again.
   - `receipt.js` reads the airlines' own "Electronic ticket itinerary / receipt" (Air India), from a
     PDF or a screenshot. The airport codes come from its fare calculation line.
   - A new rule must keep every sample layout right. Check with PDFs on this PC only.
@@ -296,12 +302,12 @@ website.
 | `api/`, `web/`, `vercel.json`, `.vercelignore`, `requirements.txt` | The website: Vercel functions, its server code and build, settings, and what is never uploaded |
 | `eslint.config.js` | Lint rules: `npm run lint` must be clean before a push |
 | `tools/extract.py`, `tools/verify.py` | Read a source document; verify a finished PDF and save page previews |
-| `config/profiles.json` | The company profile (A, BookNtravel): details, both logos, colours |
+| `config/profiles.json` | The company profile (A, BookNtravel): name, tagline, phone, website, both logos |
 | `config/terms.json` | The company's terms and conditions for domestic and international flights |
 | `config/firewall.json` | Supplier terms that must never print (blocked terms + supplier names) |
 | `logos/` | Cleaned logos the renderer prints (`bookntravel.png`, `magicfares.png`); `web/` has small copies for the page |
-| `assets/` | The user's original logo and reference files; `fonts/` (Inter, Roboto Mono, OFL); `airlines/<code>.png` |
-| `reference/format-reference_BOM-DXB.pdf` | The target format (holds a real passenger's data: keep it private) |
+| `assets/` | The user's original logo and reference files; `fonts/` (Arimo, Tinos, Archivo Black, OFL); `airlines/<code>.png` |
+| `reference/format-reference_BOM-DXB.pdf` | The first target format, no longer used for the look; a good MakeMyTrip test (holds a real passenger's data: keep it private) |
 | `samples/` | Example jobs: the reference ticket, a fictional package, a fictional on-hold hotel |
 | `inbox/`, `jobs/`, `work/`, `output/` | Incoming files, job files, scratch and previews, finished PDFs |
 
@@ -312,12 +318,12 @@ Top level: `request`, `type` (AIR_ONEWAY | AIR_RETURN | AIR_MULTICITY | HOTEL | 
 PACKAGE), `hotels` (HOTEL and PACKAGE), `source_price` (SOURCE only), `_report`, `_firewall`.
 
 - `request`: `company` ("A", the only profile; may be left out), `logo` (optional key), `price` (HIDE | SOURCE | CUSTOM),
-  `custom` {`amount`, `gst`, `gst_mode`: "included" (default) or "extra"}, `customer` (optional text),
+  `custom` {`amount`, `gst`, `gst_mode`: "included" (default) or "extra"}, `customer` (optional text, the booking contact), `show_booking_date` (default true), `booking_id` (optional),
   `notes` (array, printed under Special Notes).
 - `air`: `pnr`, `status`, `trip_type`, `international` (true/false; picks the domestic or international terms and the connection minimum; null lets the airport codes decide),
   `passengers`, `journeys`, `rules` {`refundable`, `cancellation` [], `change` []}, `info` [].
   - passenger: `title`, `first`, `last`, `type` (ADT/CHD/INF), `dob`, `eticket` (one, or a list:
-    one per journey when the source has separate tickets), `ff`, `passport` (masked on print),
+    one per journey when the source has separate tickets), `ff`, `passport` (masked on print), `barcode` (data: URI from the supplier's PDF),
     `infant_with` (1-based number of the adult), `ssr` [{`code`, `text`, `segments`}], and per-segment
     maps keyed by segment id: `seats`, `meals`, `extra_baggage`, `baggage` (overrides the segment's).
   - journey: `label` (Onward/Return/…), `pnr` (only if it differs), `segments`.
@@ -352,13 +358,8 @@ PACKAGE), `hotels` (HOTEL and PACKAGE), `source_price` (SOURCE only), `_report`,
 
 ## Open items (from the user)
 
-- Company A details are still `{{…}}` placeholders in config/profiles.json: address, phone, email,
-  website, GSTIN and 24x7 number. Until they are filled (also possible in the menu's Company
-  details), only SAMPLE copies print. The user will send them (15 Dec 2026). The website has its own
-  copy (Blob store): fill both, or fill `config/profiles.json` and redeploy.
 - To confirm: is CUSTOM GST included or added on top? (Step 3 lets the user pick either.) Is
   the travel date right for the file name?
-- The user will send changes to the format.
 - Booking records are live (16 Dec 2026), but still use the database password the user posted in the
   chat. Supabase refuses to change the `postgres` password over SQL ("Only superusers can alter
   privileged roles"), so the user must reset it in the dashboard. They then run
@@ -382,20 +383,18 @@ PACKAGE), `hotels` (HOTEL and PACKAGE), `source_price` (SOURCE only), `_report`,
   render.mjs fails with "The browser exited early (code 0)" and a headless Edge is left running.
   Any script that drives Edge over DevTools needs the flag too.
 
-- Chromium draws the header and footer templates 5.3 mm from the page edge, so their padding is
-  `15 − 5.3` mm (`TEMPLATE_PAD`). The page margins are measured from the rendered header and footer.
-- Header and footer templates can't use the page's fonts: they embed their own `@font-face`.
-  Don't use `Emulation.setDeviceMetricsOverride` / `clearDeviceMetricsOverride` before printing:
-  clearing it makes Chromium draw the templates in system fonts (Roboto, Arial). The page is
-  measured by setting its width instead. The REPORT's "Fonts in the PDF" check lists any font
-  that isn't the bundled Inter or Roboto Mono.
-- The bundled fonts are one file per weight. The variable fonts they were cut from (Inter with opsz 14,
-  "SemiBold" = weight 650; Roboto Mono; Latin, Greek, Cyrillic and symbols) made Chromium draw the
-  letters as Type 3 pictures: 1.35 MB a copy instead of 0.27 MB. Don't go back to variable fonts.
-- Inter's contextual alternates put private-use glyphs into the PDF text, so `font-feature-settings:
-  'calt' 0` is set everywhere. verify.py fails a PDF that contains such glyphs.
+- Chromium pads the header and footer templates by 5.3 mm. `templateFrame()` sets `#header, #footer
+  { padding: 0 }`, so the coloured bars reach the paper's edge. The page margins are fixed
+  (`MARGIN_TOP`, `MARGIN_BOTTOM`).
+- Header and footer templates can't use the page's fonts: they embed their own `@font-face`, and a font
+  used only there must also be loaded in the page (`document.fonts.load` in `printPdf()`), or a system
+  font prints instead. Don't use `Emulation.setDeviceMetricsOverride` before printing, for the same
+  reason. The REPORT's "Fonts in the PDF" check lists any font that isn't bundled.
+- The bundled fonts are one file per weight: Arimo for Arial, Tinos for Times New Roman, Archivo Black
+  for Arial Black (it has no ₹, which comes from Arimo Bold). Variable fonts make Chromium draw the
+  letters as Type 3 pictures, five times larger: cut fixed weights from them first. Ligatures were
+  left out, since private-use glyphs in the PDF text fail verify.py.
 - Both verifiers (`tools/verify.py` and `web/server/verify.mjs`) leave out rotated text (the
-  watermark) by the text matrix: rotation has b ≠ 0. Don't filter on c: Chromium on Linux slants
-  the italic footer note (c ≠ 0, b = 0) and puts "Page X of Y" in the same run.
-- After any change, render all three samples (`--sample`, and `--out output/samples` for the two
+  watermark) by the text matrix: rotation has b ≠ 0. Don't filter on c: Chromium on Linux slants italics that way.
+- After any change, render all three samples ( `--out output/samples` for the two
   demos) and look at every preview page.

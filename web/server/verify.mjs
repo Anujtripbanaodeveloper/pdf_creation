@@ -1,8 +1,8 @@
 /**
  * Checks a finished customer copy by reading the PDF back, for the website and the PC window: the
  * JavaScript version of tools/verify.py, which the command line uses. Same checks, same result shape:
- * every code is in the text exactly as written, no blocked supplier term is, every page says
- * "Page X of Y", no private-use characters, and which fonts the PDF embeds. No page previews:
+ * every code is in the text exactly as written, no blocked supplier term is, every page of
+ * a longer copy says "Page X of Y", no private-use characters, and which fonts the PDF embeds. No page previews:
  * the web page shows the PDF itself.
  */
 import fs from 'node:fs';
@@ -20,7 +20,7 @@ function blockedHit(term, text) {
 /**
  * The text of each page, leaving out rotated letters (the watermark), like verify.py. A rotation
  * has b != 0 in the text matrix; slanted letters (italic drawn from an upright font) have only
- * c != 0 and are kept: Chromium on Linux puts the italic footer note and "Page X of Y" in one run.
+ * c != 0 and are kept: Chromium on Linux slants italics that way.
  */
 async function pageTexts(bytes) {
   const task = getDocument({ data: bytes, isEvalSupported: false, disableFontFace: true, useSystemFonts: false, verbosity: 0 });
@@ -45,7 +45,7 @@ async function pageTexts(bytes) {
   }
 }
 
-/** Font names from the PDF's font descriptors: "ABCDEF+Inter-Regular" -> "Inter-Regular". */
+/** Font names from the PDF's font descriptors: "ABCDEF+Arimo-Regular" -> "Arimo-Regular". */
 function fontNames(buffer) {
   const names = new Set();
   for (const m of buffer.toString('latin1').matchAll(/\/FontName\s*\/([^\s/<>[\]()]+)/g)) names.add(m[1].split('+').pop());
@@ -67,7 +67,7 @@ export async function verifyPdfJs(pdfFile, doc, terms) {
   }
   result.blocked_hits = terms.filter((t) => String(t).trim() && blockedHit(String(t), flat));
   texts.forEach((t, i) => {
-    if (!squash(t).includes(`Page${i + 1}of${texts.length}`)) result.page_numbers_ok = false;
+    if (texts.length > 1 && !squash(t).includes(`Page${i + 1}of${texts.length}`)) result.page_numbers_ok = false;
   });
   const pua = new Set();
   for (const ch of full) {

@@ -3,12 +3,12 @@ import { api, WEB } from './api.js';
 import { isBlank, isDocument, listOf } from './check.js';
 import { $, $$, ask, button, closePanel, el, fill, moneyText, note, openPanel, stampText, toast } from './dom.js';
 import { jobToPrint } from './form.js';
-import { isAdmin, state } from './state.js';
+import { state } from './state.js';
 
 const NAME_KEY = 'bnt.madeBy';
 
 /** What other screens do for this one. Set by main.js. */
-export const go = { newCopy: () => {}, check: () => {}, settings: () => {}, history: () => {} };
+export const go = { newCopy: () => {}, check: () => {}, history: () => {} };
 
 // ---------------------------------------------------------------- who makes it (the website)
 
@@ -74,6 +74,8 @@ export function setOptions(request = null) {
     pick('gstMode', request.custom?.gst_mode);
     form.amount.value = request.custom?.amount ?? '';
     form.gst.value = request.custom?.gst ?? '';
+    pick('bookingDate', request.show_booking_date === false ? 'HIDE' : 'SHOW');
+    form.bookingId.value = request.booking_id ?? '';
     form.customer.value = request.customer ?? '';
     form.notes.value = listOf(request.notes).join('\n');
   }
@@ -82,7 +84,7 @@ export function setOptions(request = null) {
 
 function priceText({ price, amount: typedAmount, gst: typedGst, gstMode }) {
   const [amount, gst] = [amountOf(typedAmount), amountOf(typedGst)];
-  if (isDocument(state.job) && price !== 'CUSTOM') return price === 'SOURCE' ? 'Prints the prices as the document has them.' : 'Lines with a price are left out. Choose “From ticket” to keep them.';
+  if (isDocument(state.job) && price !== 'CUSTOM') return price === 'SOURCE' ? 'Prints the prices as the document has them.' : 'Lines with a price are left out. Choose “With price” to keep them.';
   if (price === 'SOURCE') {
     const { total, currency } = state.job.source_price;
     return `Prints ${isBlank(total) ? '—' : moneyText(total, currency ?? 'INR')}, the fare on the supplier’s ticket.`;
@@ -132,12 +134,8 @@ function notesOn(r) {
   const failed = r.report.checks.filter((c) => c.ok === false).map((c) => [c.label, c.text].filter(Boolean).join(': '));
   const empty = listOf(r.report.missing);
   const lines = [...listOf(r.report.warnings), ...(empty.length ? [`Printed as “—”, because the booking does not have it: ${empty.join(', ')}.`] : [])];
-  const sample = isAdmin()
-    ? ['The company’s address, phone and other details are not filled in yet. ', button('Fill them in', () => go.settings(), 'link')]
-    : ['An admin must fill in the company’s details first.'];
   return [
     r.ok === false ? note('bad', el('b', {}, 'Do not send this copy. '), 'It failed its checks: ', failed.join(' ')) : null,
-    r.sample ? note('warn', el('b', {}, 'This is a SAMPLE, not for customers. '), sample) : null,
     lines.length ? el('details', { class: 'more notes' }, el('summary', {}, plural(lines.length, 'note')), el('ul', {}, lines.map((x) => el('li', {}, x)))) : null,
   ];
 }

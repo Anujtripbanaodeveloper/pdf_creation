@@ -197,6 +197,7 @@ textarea { resize: vertical; }
 .choice input:disabled + span { color: #a3aeb8; background: #f3f5f7; cursor: default; }
 .choice input:focus-visible + span { outline: 2px solid var(--blue); outline-offset: 1px; }
 .choice.wide label { flex: 1; }
+.choice.wide span { padding-inline: 6px; white-space: nowrap; }
 
 .more { margin-top: 10px; }
 .card > .grid + .item { margin-top: 14px; }

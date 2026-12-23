@@ -2,20 +2,17 @@
 /*
  * render.mjs: builds a branded CUSTOMER COPY (A4 PDF) from a job file.
  *
- *   node render.mjs jobs/<job>.json [--sample] [--logo <key>] [--out output] [--keep-html] [--no-verify]
+ *   node render.mjs jobs/<job>.json [--logo <key>] [--out output] [--keep-html] [--no-verify]
  *
  * The job holds the booking exactly as the supplier document shows it (format: CLAUDE.md and
  * samples/). The company and logo come from config/profiles.json, the supplier blocklist from
- * config/firewall.json. The look follows reference/format-reference_BOM-DXB.pdf (the format the
- * user chose), with the company's branding in place of the supplier's.
+ * config/firewall.json. The look is the user's own format (23 Dec 2026: "in that exact format"),
+ * measured from their sample ticket. The chosen logo changes the logo, name, tagline and contacts.
  *
  * The page is laid out in HTML and printed by headless Edge or Chrome over the DevTools protocol,
  * so nothing needs installing (Node 22+ for its built-in WebSocket). After printing,
  * tools/verify.py re-reads the PDF: every code must be there exactly, nothing on the blocklist may
  * be, and each page gets a PNG preview in work/previews/.
- *
- * --sample lets a profile that is not filled in yet print, with "[Phone]"-style gaps and a SAMPLE
- * watermark, so the layout can be checked before the company details arrive.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -26,27 +23,30 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DASH = '—';
 
-// Page geometry in mm. Chrome draws the header template 5.3 mm below the top edge of the page and
-// the footer template 5.3 mm above the bottom edge; the template paddings make up the rest of the
-// 15 mm margin. The body's top and bottom margins are measured from the real header and footer.
+// Page geometry in mm. The header and footer are drawn from the paper's edge; the body starts and
+// ends clear of them.
 const PAGE_W = 210;
 const PAGE_H = 297;
-const MARGIN = 15;
-const TEMPLATE_PAD = MARGIN - 5.3;
-const GAP_BELOW_HEADER = 4;
-const GAP_ABOVE_FOOTER = 3.5;
+const MARGIN = 14;
+const MARGIN_TOP = 29.1;
+const MARGIN_BOTTOM = 20.6;
 const PX_PER_MM = 96 / 25.4;
 
 const TYPES = ['AIR_ONEWAY', 'AIR_RETURN', 'AIR_MULTICITY', 'HOTEL', 'PACKAGE', 'DOCUMENT'];
 const PRICE_MODES = ['HIDE', 'SOURCE', 'CUSTOM'];
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const DAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
-// The reference format's neutral colours; brand colours come from the profile or the logo.
-const GREY_TEXT = '#616161';
-const LABEL = '#6B7280';
-const RULE = '#CCCCCC';
-const HEAD_BG = '#F2F2F2';
+// The format's colours, the same for both logos.
+const NAVY = '#1C3D66';
+const GOLD = '#C9A253';
+const GOLD_TEXT = '#E6CF97';
+const INK = '#1E2A3A';
+const TEXT = '#3A4657';
+const GREY = '#6B7788';
+const LINE = '#DCE6F2';
+const LIGHT = '#EEF6FF';
+const LIGHT_LINE = '#D6E6F7';
 
 const MEAL_PLANS = {
   EP: 'Room only',
@@ -96,7 +96,6 @@ const SSR_TEXT = {
 };
 
 const CURRENCY_SYMBOL = { INR: '₹', USD: '$', EUR: '€', GBP: '£', AED: 'AED ', SGD: 'S$', AUD: 'A$', CAD: 'C$', JPY: '¥', THB: 'THB ', MYR: 'RM ' };
-const PAX_TAG = { ADT: 'A', CHD: 'C', INF: 'I' };
 
 // ---------------------------------------------------------------- small helpers
 
@@ -160,9 +159,10 @@ function when(s, what) {
 }
 
 const fmtDate = (p) => `${pad2(p.d)} ${MON[p.mo - 1]} ${p.y}`;
-const fmtDayDate = (p) => `${DOW[new Date(p.day).getUTCDay()]}, ${fmtDate(p)}`;
+const dayName = (p) => DAY[new Date(p.day).getUTCDay()];
+const fmtDayDate = (p) => `${dayName(p).slice(0, 3)}, ${fmtDate(p)}`;
+const fmtLongDate = (p) => `${dayName(p)}, ${fmtDate(p)}`;
 const fmtTime = (p) => `${pad2(p.hh)}:${pad2(p.mi)}`;
-const fmtDateTime = (p) => (p.hasTime ? `${fmtDate(p)}, ${fmtTime(p)}` : fmtDate(p));
 const fileDate = (p) => `${pad2(p.d)}${MON[p.mo - 1]}${p.y}`;
 const daysBetween = (a, b) => Math.round((b.day - a.day) / 86400000);
 const fmtMinutes = (min) => {
@@ -195,35 +195,30 @@ function amount(v, what) {
   return n;
 }
 
-/** ₹1,25,000.00 for rupees; other currencies keep their symbol with 1,250.00 grouping. */
+/** "₹ 1,25,000" for rupees, with paise only when there are some ("₹ 6,901.60"); other currencies keep their symbol. */
 function money(n, currency = 'INR', symbol = undefined) {
-  const sign = n < 0 ? '-' : '';
   const [int, frac] = Math.abs(n).toFixed(2).split('.');
   const cur = upper(currency || 'INR');
-  if (cur === 'INR') {
-    const last3 = int.slice(-3);
-    const rest = int.slice(0, -3);
-    return `${sign}₹${rest ? `${rest.replace(/\B(?=(\d{2})+(?!\d))/g, ',')},` : ''}${last3}.${frac}`;
-  }
-  return `${sign}${symbol ?? CURRENCY_SYMBOL[cur] ?? `${cur} `}${int.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${frac}`;
+  const rest = int.slice(0, -3);
+  const grouped = cur === 'INR' ? `${rest ? `${rest.replace(/\B(?=(\d{2})+(?!\d))/g, ',')},` : ''}${int.slice(-3)}` : int.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const mark = cur === 'INR' ? '₹' : (symbol ?? CURRENCY_SYMBOL[cur] ?? cur).trim();
+  return `${mark} ${n < 0 ? '−' : ''}${grouped}${frac === '00' ? '' : `.${frac}`}`;
 }
 
 const TITLES = { MR: 'Mr', MRS: 'Mrs', MS: 'Ms', MISS: 'Miss', MSTR: 'Mstr', MASTER: 'Master', DR: 'Dr', PROF: 'Prof', CAPT: 'Capt' };
 const titleWord = (t) => (blank(t) ? '' : TITLES[upper(t).replace(/\./g, '')] ?? String(t).trim());
 
-/** All-capitals first names become Title Case ("RIYA" -> "Riya"); anything else is kept as written. */
+/** All-capitals names become Title Case ("RIYA" -> "Riya"); anything else is kept as written. */
 function softCase(s) {
   const v = String(s ?? '').trim();
   if (!v || v !== v.toUpperCase()) return v;
   return v.toLowerCase().replace(/(^|[\s\-'’])(\p{L})/gu, (_, sep, ch) => sep + ch.toUpperCase());
 }
 
-/** LAST / First Title, spelled as the source spells it. */
+/** "Mr Rohan Sharma" (the user's format). All-capitals names are softened, the spelling is the source's. */
 function personName(p) {
   if (typeof p === 'string') return p.trim();
-  const last = upper(p?.last);
-  const rest = [softCase(p?.first), titleWord(p?.title)].filter(Boolean).join(' ');
-  return last && rest ? `${last} / ${rest}` : last || rest;
+  return [titleWord(p?.title), softCase(p?.first), softCase(p?.last)].filter(Boolean).join(' ');
 }
 
 function terminal(t) {
@@ -254,12 +249,7 @@ const ICONS = {
   bed: { d: '<path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/>' },
   clock: { d: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>' },
   moon: { d: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>' },
-  phone: { d: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/>' },
-  mail: { d: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/>' },
-  pin: { d: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/>' },
-  meal: { d: '<path d="M7 3v6a2 2 0 0 0 4 0V3"/><path d="M9 9v12"/><path d="M17 21V3c-2.2 1.3-3.3 4-3.3 8H17"/>' },
-  seat: { d: '<path d="M7 4v8a2 2 0 0 0 2 2h7"/><path d="M16 14l1.5 6"/><path d="M9.5 14 8 20"/><path d="M5 20h14"/>' },
-  bag: { d: '<rect x="5" y="7" width="14" height="13" rx="2"/><path d="M9 7V4.5h6V7"/><path d="M9.5 11v5"/><path d="M14.5 11v5"/>' },
+  star: { fill: true, d: '<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.9-6.2-3.3L5.8 21.1 7 14.2l-5-4.9 6.9-1z"/>' },
 };
 
 /** Inline SVG with its colour in attributes, so it also works inside the header and footer templates. */
@@ -285,11 +275,12 @@ function readJson(file, what) {
   }
 }
 
-const PROFILE_TEXT = { name: 'Company name', address: 'Address', phone: 'Phone', email: 'Email', website: 'Website', gstin: 'GSTIN', emergency: '24x7 number', footer_note: 'Footer note' };
-const isColour = (c) => /^#[0-9a-f]{6}$/i.test(String(c ?? ''));
+// What a copy prints of the company. A logo may carry its own (config/profiles.json).
+const PROFILE_TEXT = { name: 'Company name', phone: 'Phone', website: 'Website' };
 const unfilled = (v) => blank(v) || /\{\{/.test(String(v));
 
-function resolveProfile(profiles, request, sample) {
+/** The company with the chosen logo. A phone or website that is not filled in is simply not printed. */
+function resolveProfile(profiles, request) {
   const keys = Object.keys(profiles).filter((k) => !k.startsWith('_'));
   // With a single company profile the request need not name it; with several it must.
   if (blank(request?.company) && keys.length !== 1) fail('Company is missing from the request: ask which company profile to use.');
@@ -297,10 +288,6 @@ function resolveProfile(profiles, request, sample) {
   const key = keys.find((k) => upper(k) === upper(company) || upper(profiles[k].name) === upper(company));
   if (!key) fail(`No company profile "${company}" in config/profiles.json (have: ${keys.join(', ')}).`);
   const p = { ...profiles[key] };
-
-  const gaps = Object.keys(PROFILE_TEXT).filter((f) => unfilled(p[f]));
-  if (gaps.length && !sample) fail(`Profile ${key} is not filled in yet (config/profiles.json): ${gaps.map((f) => PROFILE_TEXT[f]).join(', ')}. Ask the user for these details (or run with --sample for a layout preview).`);
-  for (const f of gaps) p[f] = `[${PROFILE_TEXT[f]}]`;
 
   const logos = p.logos ?? {};
   const logoKeys = Object.keys(logos);
@@ -314,20 +301,11 @@ function resolveProfile(profiles, request, sample) {
   const logoPath = path.resolve(ROOT, spec.file);
   if (!fs.existsSync(logoPath)) fail(`Logo file not found: ${logoPath}`);
 
-  // Colours: the chosen logo's own palette first, then the profile's.
-  const pick = (f, fallback) => [spec[f], p[f]].find(isColour) ?? fallback;
-  const brand = pick('brand', null);
-  if (!brand) fail(`Profile ${key}: no brand colour (set "brand" like "#0E4566" on the profile or the logo).`);
-  const palette = {
-    brand,
-    brandLight: pick('brand_light', '#E7EDF2'),
-    accent: pick('accent', brand),
-  };
-  const bar = list(spec.bar ?? p.bar).filter(isColour);
-  palette.bar = bar.length ? bar : [palette.accent, palette.brand];
-  // A logo may print its own brand name (MagicFares) in place of the company name.
-  const name = blank(spec.name) ? p.name : String(spec.name);
-  return { key, ...p, name, logoKey, logoPath, palette, sample: Boolean(sample), gaps };
+  // A logo's own name, tagline, phone and website come before the company's.
+  for (const f of [...Object.keys(PROFILE_TEXT), 'tagline']) if (!blank(spec[f])) p[f] = String(spec[f]);
+  for (const f of Object.keys(PROFILE_TEXT)) if (unfilled(p[f])) p[f] = null;
+  p.name ??= spec.label ?? '';
+  return { key, ...p, logoKey, logoPath, logoWidth: spec.width ?? 108 };
 }
 
 function dataUri(file) {
@@ -374,7 +352,7 @@ const INDIA_AIRPORTS = new Set(
   IMF ISK IXA IXB IXC IXD IXE IXG IXH IXI IXJ IXK IXL IXM IXN IXP IXQ IXR IXS IXT IXU IXV IXW IXY IXZ
   JAI JDH JGA JGB JLR JRG JRH JSA KJB KLH KNU KQH KUU LKO LUH MYQ MZU NAG NDC NMI NVY PAB PAT PBD PGH
   PNQ PNY PUT PYG RAJ RDP REW RJA RMD RPR RQY RUP SAG SDW SHL SLV STV SXR SXV TCR TEI TEZ TIR TNI TRV
-  TRZ UDR VDY VGA VNS VTZ ZER`.split(/\s+/),
+  MAA HDO DXN KTU GBI AIP RRK IXX PYB TJV SSE COH LTU OMN TRZ UDR VDY VGA VNS VTZ ZER`.split(/\s+/),
 );
 
 /** The company's terms and conditions (config/terms.json), printed under Important Information. */
@@ -477,346 +455,313 @@ function prepareHotels(job, ctx) {
 
 // ---------------------------------------------------------------- page blocks
 
-function pill(text, cls) {
-  return `<span class="pill ${cls}">${text}</span>`;
-}
+const code = (v) => `<span class="code">${esc(v)}</span>`;
+const DOT = '<span class="dot">·</span>';
 
-function codePills(values, ctx, field) {
-  if (!values.length) return ctx.dash(field, 'booking summary');
-  return values.map((v) => pill(`<span class="mono">${esc(v)}</span>`, 'code')).join(' ');
-}
-
-function bookingSummary(kind, model, job, ctx) {
-  const booked = when(job.booking_date, 'booking_date');
-  const issued = when(job.issued, 'issued');
-  let bookedCell = booked ? esc(fmtDateTime(booked)) : ctx.dash('Booking date', 'booking summary');
-  if (issued && (!booked || issued.day !== booked.day)) bookedCell += `<div class="sub">Issued: ${fmtDate(issued)}</div>`;
-  if (!issued) ctx.omit('Issue date (not in the source)');
-  const st = model.overall;
-  const statusCell = st.unknown ? ctx.dash('Booking status', 'booking summary') : pill(esc(st.label), st.tone);
-  const confs = (model.hotels ?? []).map((h) => h.confirmation_no).filter((v) => !blank(v)).flatMap((v) => String(v).split(/,\s+/));
-  let cols;
-  if (kind === 'AIR') {
-    const tripType = model.air.air.trip_type ?? { AIR_ONEWAY: 'One way', AIR_RETURN: 'Return', AIR_MULTICITY: 'Multi-city' }[job.type];
-    cols = [
-      ['Booking Date', bookedCell],
-      ['Trip Type', esc(tripType)],
-      ['Airline PNR', codePills(model.air.pnrs, ctx, 'Airline PNR')],
-      ['Booking Status', statusCell],
-    ];
-  } else if (kind === 'HOTEL') {
-    const nights = model.hotels.reduce((s, h) => (h._nights === null || s === null ? null : s + h._nights), 0);
-    cols = [
-      ['Booking Date', bookedCell],
-      ['Nights', nights === null ? ctx.dash('Nights', 'booking summary') : `${nights} Night${nights === 1 ? '' : 's'}`],
-      ['Confirmation No.', codePills(confs, ctx, 'Hotel confirmation no.')],
-      ['Booking Status', statusCell],
-    ];
-  } else {
-    cols = [
-      ['Booking Date', bookedCell],
-      ['Airline PNR', codePills(model.air.pnrs, ctx, 'Airline PNR')],
-      ['Hotel Confirmation No.', codePills(confs, ctx, 'Hotel confirmation no.')],
-      ['Booking Status', statusCell],
-    ];
-  }
-  const customer = blank(job.request.customer) ? '' : `<div class="prepared"><span class="muted">Prepared for:</span> <b>${esc(job.request.customer)}</b></div>`;
-  return `<div class="keep inner top">
-    <table class="grid summary"><thead><tr>${cols.map((c) => `<th>${c[0]}</th>`).join('')}</tr></thead>
-    <tbody><tr>${cols.map((c) => `<td>${c[1]}</td>`).join('')}</tr></tbody></table>${customer}
-  </div>`;
-}
-
-function band(title, right = '') {
-  return `<div class="band"><span class="band-title">${title}</span>${right ? `<span class="band-right">${right}</span>` : ''}</div>`;
-}
-
-/** A band kept on the same page as its first block. */
-function section(title, blocks, right = '') {
+/** A heading in small capitals with a line to the right edge, then its blocks. It stays with the first. */
+function section(title, blocks) {
   if (!blocks.length) return '';
   const [first, ...rest] = blocks;
-  return `<div class="section"><div class="keep">${band(title, right)}${first}</div>${rest.join('')}</div>`;
+  return `<div class="keep">${heading(title)}${first}</div>${rest.join('')}`;
 }
 
+const heading = (title) => `<h2><span>${title}</span></h2>`;
+
+/** The passenger or guest the copy is made out to: the first adult, or the lead guest. */
+function leadPerson(model) {
+  if (model.air) return model.air.pax.find((p) => upper(p.type) === 'ADT') ?? model.air.pax[0];
+  const guests = list(model.hotels?.[0]?._rooms?.[0]?.guests);
+  return guests.find((g) => g?.lead) ?? guests[0];
+}
+
+/** The dark strip at the top: who, the airline PNR or confirmation number, and our booking ID. */
+function heroStrip(kind, model, job, profile, ctx) {
+  const lead = personName(leadPerson(model));
+  const cells = [[kind === 'HOTEL' ? 'Lead guest' : 'Lead passenger', lead ? `<b class="who${lead.length > 26 ? ' long' : ''}">${esc(lead)}</b>` : ctx.dash('Lead name', 'top strip')]];
+  const codes = (label, values, field) => cells.push([label, `<b class="ref${values.join(' ').length > 9 ? ' long' : ''}">${values.length ? values.map(code).join(' ') : ctx.dash(field, 'top strip')}</b>`]);
+  if (model.air) codes('Airline PNR', model.air.pnrs, 'Airline PNR');
+  if (model.hotels) codes(kind === 'PKG' ? 'Hotel confirmation' : 'Confirmation no.', model.hotels.flatMap((h) => confirmations(h)), 'Hotel confirmation no.');
+  if (!blank(job.request.booking_id)) cells.push([`${esc(profile.name)} booking ID`, `<b class="who">${code(job.request.booking_id)}</b>`]);
+  else if (kind !== 'PKG') cells.push(['Booking status', `<b class="who">${model.overall.unknown ? ctx.dash('Booking status', 'top strip') : esc(model.overall.label)}</b>`]);
+  return `<div class="hero keep">${cells.map(([label, value]) => `<div><small>${label}</small>${value}</div>`).join('')}</div>`;
+}
+
+const confirmations = (h) => (blank(h.confirmation_no) ? [] : String(h.confirmation_no).split(/,\s+/));
+
+/** "Booked on Tue, 22 Dec 2026, 14:48": on the first card, unless the request leaves it out. */
+function bookedOn(job, ctx) {
+  if (job.request.show_booking_date === false) return '';
+  const booked = when(job.booking_date, 'booking_date');
+  if (!booked) {
+    ctx.omit('Booking date (not in the source)');
+    return '';
+  }
+  return `Booked on ${fmtDayDate(booked)}${booked.hasTime ? `, ${fmtTime(booked)}` : ''}`;
+}
+
+const dotted = (parts) => parts.filter(Boolean).join(` ${DOT} `);
+const pill = (text, cls = '') => `<span class="pill ${cls}">${text}</span>`;
+const statusPill = (s) => (s.unknown || s.ok ? '' : pill(esc(s.label), s.tone));
+
 function stopsText(seg) {
-  if (blank(seg.stops)) return '';
-  if (Number(seg.stops) === 0) return 'Non-stop';
+  if (blank(seg.stops) || Number(seg.stops) === 0 || /^non.?stop$/i.test(String(seg.stops))) return '';
   if (typeof seg.stops === 'number') return `${seg.stops} stop${seg.stops > 1 ? 's' : ''}${blank(seg.via) ? '' : ` via ${seg.via}`}`;
   return String(seg.stops);
 }
 
-function flightRow(seg, ctx, pal) {
-  const where = seg._label;
-  const plus = seg._dep && seg._arr ? daysBetween(seg._dep, seg._arr) : 0;
-  const plusTag = plus ? `<sup class="plus">${plus > 0 ? '+' : ''}${plus}</sup>` : '';
-  const logo = airlineLogo(seg);
-  const code = airlineCode(seg);
-  const badge = logo ? `<div class="al-badge img"><img src="${logo}" alt=""></div>` : `<div class="al-badge">${esc(code ?? '✈')}</div>`;
-  const cabin = blank(seg.cabin) ? ctx.dash('Cabin', where) : esc(seg.cabin);
-  const fareBrand = blank(seg.fare_brand) ? '' : ` (${esc(seg.fare_brand)})`;
-  const rbd = !blank(seg.rbd);
-  const segStatus = statusOf(seg.status);
-  const segChip = !blank(seg.status) && !segStatus.ok ? `<div><span class="chip ${segStatus.tone}">${esc(segStatus.label)}</span></div>` : '';
+const refundText = (rules) => (blank(rules?.refundable) || String(rules.refundable).length > 24 ? null : String(rules.refundable).trim().replace(/\.$/, ''));
 
-  const end = (ap, t, side) => {
-    const iata = blank(ap?.code) ? ctx.dash('Airport code', where) : esc(upper(ap.code));
-    const time = t?.hasTime ? `<b>${fmtTime(t)}</b>` : `<b>${ctx.dash(side === 'from' ? 'Departure time' : 'Arrival time', where)}</b>`;
-    const date = t ? fmtDayDate(t) : ctx.dash(side === 'from' ? 'Departure date' : 'Arrival date', where);
-    const whenHtml = side === 'from' ? `${time} ${date}` : `${date} ${time}${plusTag}`;
-    const term = terminal(ap?.terminal);
-    const termHtml = term ? esc(terminalText(term)) : `Terminal ${ctx.dash('Terminal', `${upper(ap?.code)} (${where})`)}`;
-    const airport = blank(ap?.airport) ? ctx.dash('Airport name', where) : esc(ap.airport);
-    return `<div class="ep ${side}">
-      <div class="when">${whenHtml}</div>
-      <div class="city">${blank(ap?.city) ? iata : `${esc(ap.city)} (${iata})`}</div>
-      <div class="ap">${airport}</div>
-      <div class="ap">${termHtml}</div>
-    </div>`;
-  };
-
-  const duration = blank(seg.duration) ? ctx.dash('Flight duration', where) : esc(seg.duration);
-  const stops = stopsText(seg);
-  return `<div class="flight">
-    <div class="al">${badge}<div>
-      <div class="al-name">${ctx.val(seg.airline, 'Airline', where)}</div>
-      <div class="al-no">${ctx.val(seg.flight, 'Flight number', where)}${blank(seg.aircraft) ? '' : ` · ${esc(seg.aircraft)}`}</div>
-      <div class="al-cabin">${cabin}${fareBrand}</div>
-      ${rbd || !blank(seg.fare_basis) ? `<div class="al-op">${[blank(seg.rbd) ? '' : `<span class="nowrap">Class ${esc(seg.rbd)}</span>`, blank(seg.fare_basis) ? '' : `<span class="nowrap">Fare basis ${esc(seg.fare_basis)}</span>`].filter(Boolean).join(' · ')}</div>` : ''}
-      ${blank(seg.operated_by) ? '' : `<div class="al-op">Operated by ${esc(seg.operated_by)}</div>`}
-      ${segChip}
-    </div></div>
-    ${end(seg.from, seg._dep, 'from')}
-    <div class="mid">${icon('plane', pal.brand, 5.2, 'transform:rotate(90deg);')}<div class="dur">${duration}</div>${stops ? `<div class="stops">${esc(stops)}</div>` : ''}</div>
-    ${end(seg.to, seg._arr, 'to')}
-  </div>`;
+function refundPill(rules) {
+  const text = refundText(rules);
+  if (!text) return '';
+  return pill(esc(text), /^(?:fully\s+)?refundable$/i.test(text.trim()) ? 'green' : 'amber');
 }
 
-function connectionStrip(c, pal) {
+/** The top band of a card: a picture, a title with a line or two under it, and pills. */
+function cardHead(picture, title, lines, pills) {
+  return `<div class="c-head">${picture}<div class="c-title"><b>${title}</b>${lines.filter(Boolean).map((l) => `<div>${l}</div>`).join('')}</div><div class="pills">${pills.join('')}</div></div>`;
+}
+
+function flightCard(seg, journey, model, job, ctx) {
+  const where = seg._label;
+  const logo = airlineLogo(seg);
+  const badge = logo ? `<img class="badge" src="${logo}" alt="">` : `<div class="badge">${esc(airlineCode(seg) ?? '✈')}</div>`;
+  const pnr = model.air.pnrs.length > 1 ? (journey.pnr ?? model.air.air.pnr) : null;
+  const first = seg === model.air.segs[0];
+  const cabin = blank(seg.cabin) ? '' : `${esc(seg.cabin)}${blank(seg.fare_brand) ? '' : ` (${esc(seg.fare_brand)})`}`;
+  if (!cabin) ctx.omit(`Cabin (${where}: not in the source)`);
+  const details = dotted([
+    blank(seg.operated_by) ? '' : `Operated by ${esc(seg.operated_by)}`,
+    blank(seg.aircraft) ? '' : esc(seg.aircraft),
+    blank(seg.rbd) ? '' : `Class ${esc(seg.rbd)}`,
+    blank(seg.fare_basis) ? '' : `Fare basis ${esc(seg.fare_basis)}`,
+  ]);
+  const head = cardHead(
+    badge,
+    dotted([ctx.val(seg.airline, 'Airline', where), ctx.val(seg.flight, 'Flight number', where)]),
+    [dotted([`${esc(journey._label)} Journey`, first ? bookedOn(job, ctx) : '', pnr ? `PNR ${code(pnr)}` : '']), details],
+    [blank(seg.status) ? '' : statusPill(statusOf(seg.status)), first ? refundPill(model.air.air.rules) : '', cabin ? pill(cabin, 'line') : ''],
+  );
+
+  const plus = seg._dep && seg._arr ? daysBetween(seg._dep, seg._arr) : 0;
+  const end = (ap, t, side) => {
+    const name = side === 'from' ? 'Departure' : 'Arrival';
+    const term = terminal(ap?.terminal);
+    if (!term) ctx.omit(`Terminal at ${upper(ap?.code) || name.toLowerCase()} (${where}: not in the source)`);
+    if (blank(ap?.airport)) ctx.omit(`Airport name of ${upper(ap?.code) || name.toLowerCase()} (${where}: not in the source)`);
+    return `<div class="end ${side}">
+      <div class="iata">${blank(ap?.code) ? ctx.dash('Airport code', where) : esc(upper(ap.code))}</div>
+      <div class="time">${t?.hasTime ? fmtTime(t) : ctx.dash(`${name} time`, where)}${side === 'to' && plus ? `<sup>${plus > 0 ? '+' : ''}${plus}</sup>` : ''}</div>
+      <div class="date">${t ? fmtLongDate(t) : ctx.dash(`${name} date`, where)}</div>
+      ${blank(ap?.city) ? '' : `<div class="city">${esc(softCase(ap.city))}</div>`}
+      ${blank(ap?.airport) ? '' : `<div class="airport">${esc(softCase(ap.airport))}</div>`}
+      ${term ? `<span class="term">${esc(terminalText(term))}</span>` : ''}
+    </div>`;
+  };
+  const stops = stopsText(seg);
+  const sector = `${esc(upper(seg.from?.code) || DASH)} → ${esc(upper(seg.to?.code) || DASH)}`;
+  return `<div class="card keep">${head}
+    <div class="c-body">${end(seg.from, seg._dep, 'from')}
+      <div class="mid"><b>${blank(seg.duration) ? ctx.dash('Flight duration', where) : esc(seg.duration)}</b>${routeLine('plane')}<small>${sector}</small>${stops ? `<em>${esc(stops)}</em>` : ''}</div>
+      ${end(seg.to, seg._arr, 'to')}</div>
+    ${baggageBand(seg, model, ctx)}</div>`;
+}
+
+const routeLine = (name) => `<div class="route"><i></i>${icon(name, NAVY, 3.1, name === 'plane' ? 'transform:rotate(90deg);' : '')}<i></i></div>`;
+
+const bagOf = (p, seg) => p.baggage?.[seg._id] ?? seg.baggage ?? {};
+const bagKey = (b) => `${b.checkin ?? ''}|${b.cabin ?? ''}`;
+/** True when every passenger has the same allowance on this flight; else the table says who has what. */
+const sameBaggage = (seg, pax) => new Set(pax.map((p) => bagKey(bagOf(p, seg)))).size === 1;
+
+function baggageBand(seg, model, ctx) {
+  const { pax } = model.air;
+  const row = (right) => `<div class="c-foot"><strong>Baggage allowance · per passenger</strong><span>${right}</span></div>`;
+  if (!sameBaggage(seg, pax)) return row('As shown for each passenger below');
+  const b = bagOf(pax[0], seg);
+  const one = (label, v) => `<span><b>${label}:</b> ${blank(v) ? ctx.dash(`${label} baggage`, seg._label) : esc(v)}</span>`;
+  return row(`${one('Check-in', b.checkin)}<i></i>${one('Cabin', b.cabin)}`);
+}
+
+function connectionStrip(c) {
   const where = esc(c.city ? `${c.city} (${upper(c.at)})` : upper(c.at));
   const parts = [`${c.stopover ? 'Stopover' : 'Layover'} in ${where}`];
   if (c.minutes !== undefined && c.minutes >= 0) parts.push(`<b>${fmtMinutes(c.minutes)}</b>`);
   if (c.terminalChange) parts.push(`Change of terminal ${esc(c.terminalChange[0])} → ${esc(c.terminalChange[1])}`);
   if (c.airportChange) parts.push(`Change of airport ${esc(c.airportChange[0])} → ${esc(c.airportChange[1])}`);
-  const warn = c.short ? '<span class="warn">Short connection – proceed quickly</span>' : '';
-  return `<div class="layover">${icon('clock', pal.brand, 3.4)}<span>${parts.join(' &nbsp;•&nbsp; ')}</span>${warn}</div>`;
+  if (c.short) parts.push('<b class="warn">Short connection – proceed quickly</b>');
+  return `<div class="layover">${icon('clock', GOLD, 3.2)}<span>${dotted(parts)}</span></div>`;
 }
 
-function tableBlock(title, table, rows) {
-  // A table of up to 9 rows stays on one page with its title; longer ones continue on the next
-  // page with the header row repeated.
-  const head = `<div class="sub-band">${title}</div>`;
-  return rows <= 9 ? `<div class="keep inner">${head}${table}</div>` : `<div class="inner"><div class="keep">${head}</div>${table}</div>`;
+/** One card per flight; a layover strip stays with the flight that follows it. */
+function flightCards(model, job, ctx) {
+  return model.air.journeys.flatMap((j) => list(j.segments).map((seg, i) => {
+    const card = flightCard(seg, j, model, job, ctx);
+    return i ? `<div class="keep">${connectionStrip(j._connections[i - 1])}${card}</div>` : card;
+  }));
 }
 
-function baggageFor(p, segs) {
-  return segs.map((s) => {
-    const b = p.baggage?.[s._id] ?? s.baggage ?? {};
-    return { s, checkin: b.checkin, cabin: b.cabin };
-  });
+/** The table with the dark head. Up to 8 rows stay on one page; a longer one goes on, head repeated. */
+function table(heads, rows) {
+  const html = `<div class="t-box${rows.length <= 8 ? ' keep' : ''}"><table><thead><tr>${heads.map(([text, width]) => `<th style="width:${width}%">${text}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  return { html, long: rows.length > 8 };
 }
 
-/** Ticket numbers for one journey: one per journey when the job lists one per journey, else all. */
-function ticketsFor(p, j, model) {
-  const tickets = list(p.eticket);
-  const ji = model.air.journeys.indexOf(j);
-  return tickets.length === model.air.journeys.length && tickets.length > 1 ? [tickets[ji]] : tickets;
-}
+/** A heading and its table; a table that runs over the page keeps the heading with its first rows. */
+const tableSection = (title, t) => (t.long ? `<div class="stay-with">${heading(title)}</div>${t.html}` : section(title, [t.html]));
 
-/** What a journey's passenger table would print, to see whether every journey prints the same. */
-function passengerSignature(j, model) {
-  return JSON.stringify(model.air.pax.map((p) => [ticketsFor(p, j, model), [...new Set(baggageFor(p, list(j.segments)).map((b) => `${b.checkin ?? ''}|${b.cabin ?? ''}`))]]));
-}
+const line = (text) => `<div class="t-main">${text}</div>`;
+const sub = (text) => `<div class="t-sub">${text}</div>`;
+const PAX_WORD = { ADT: ['Adult', 'Adults'], CHD: ['Child', 'Children'], INF: ['Infant', 'Infants'] };
+const count = (n, [one, many]) => `${n} ${n === 1 ? one : many}`;
+const sectorOf = (s) => `${esc(upper(s.from?.code))}–${esc(upper(s.to?.code))}`;
 
-function passengerTable(j, model, ctx, title, segs = list(j.segments)) {
-  // j picks the ticket numbers; segs are the flights the baggage column covers.
-  const pax = model.air.pax;
-  const showDob = pax.some((p) => !blank(p.dob));
-  const showFf = pax.some((p) => !blank(p.ff));
-  if (!showDob) ctx.omit('Date of birth column (not in the source)');
-  if (!showFf) ctx.omit('FF no. column (no frequent flyer numbers in the source)');
-  const rows = pax.map((p) => {
-    const where = `Passenger ${p._n}`;
-    const type = upper(p.type);
-    const tag = PAX_TAG[type] ? ` <span class="ptype">(${PAX_TAG[type]})</span>` : type ? ` <span class="ptype">(${esc(type)})</span>` : '';
-    if (!type) ctx.dash('Passenger type', where);
-    let nameCell = `${blank(p._name) ? ctx.dash('Passenger name', where) : esc(p._name)}${tag}`;
-    if (type === 'INF') {
-      const adult = model.air.pax[Number(p.infant_with) - 1];
-      if (adult) nameCell += `<div class="sub">Infant travelling with ${esc(adult._name)}</div>`;
-      else ctx.warn(`Passenger ${p._n} is an infant but the job does not say which adult they travel with (infant_with).`);
-    }
-    if (!blank(p.passport)) nameCell += `<div class="sub">Passport <span class="mono">${esc(maskPassport(p.passport))}</span></div>`;
-    const dob = when(p.dob, `${where} date of birth`);
-    const forJourney = ticketsFor(p, j, model);
-    const ticketCell = forJourney.length ? forJourney.map((t) => `<div class="mono">${esc(t)}</div>`).join('') : ctx.dash('Ticket no.', where);
-    const bags = baggageFor(p, segs);
-    const same = bags.every((b) => b.checkin === bags[0].checkin && b.cabin === bags[0].cabin);
-    const bagText = (b) => `${blank(b.checkin) ? ctx.dash('Check-in baggage', `${where}, ${b.s._label}`) : esc(b.checkin)} | ${blank(b.cabin) ? ctx.dash('Cabin baggage', `${where}, ${b.s._label}`) : esc(b.cabin)}`;
-    const bagCell = same ? bagText(bags[0]) : bags.map((b) => `<div class="nowrap"><span class="muted">${esc(upper(b.s.from?.code))}–${esc(upper(b.s.to?.code))}</span> ${bagText(b)}</div>`).join('');
-    const cells = [`<td>${nameCell}</td>`];
-    if (showDob) cells.push(`<td>${dob ? fmtDate(dob) : ctx.dash('Date of birth', where)}</td>`);
-    cells.push(`<td>${ticketCell}</td>`, `<td>${bagCell}</td>`);
-    if (showFf) cells.push(`<td>${blank(p.ff) ? (type === 'INF' ? DASH : ctx.dash('FF no.', where)) : `<span class="mono">${esc(p.ff)}</span>`}</td>`);
-    return `<tr>${cells.join('')}</tr>`;
-  });
-  const heads = ['<th style="width:34%">Passenger Name</th>'];
-  if (showDob) heads.push('<th style="width:15%">Date of Birth</th>');
-  heads.push('<th>Ticket No</th>', '<th style="width:20%">Baggage<div class="th-sub">(Check-in | Cabin)</div></th>');
-  if (showFf) heads.push('<th style="width:15%">FF No.</th>');
-  const table = `<table class="grid"><thead><tr>${heads.join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>`;
-  return tableBlock(title, table, rows.length);
-}
-
-function extrasTable(segs, model, ctx, title) {
-  const pax = model.air.pax;
-  // Only the kinds of extra the source gives for this journey get a line; within those, a gap is "—".
-  const kinds = [
-    { key: 'meals', icon: 'meal', field: 'Meal' },
-    { key: 'seats', icon: 'seat', field: 'Seat' },
-    { key: 'extra_baggage', icon: 'bag', field: 'Extra baggage' },
-  ].filter((k) => pax.some((p) => segs.some((s) => !blank(p[k.key]?.[s._id]))));
-  if (!kinds.length) {
-    ctx.omit(`${title} (no seat, meal or extra baggage details in the source)`);
-    return '';
+function passengerCell(p, model, ctx) {
+  const where = `Passenger ${p._n}`;
+  const type = upper(p.type);
+  if (!type) ctx.omit(`Passenger type (${where}: not in the source)`);
+  const dob = when(p.dob, `${where} date of birth`);
+  const lines = [dotted([PAX_WORD[type]?.[0] ?? esc(type), dob ? `DOB ${pad2(dob.d)}-${pad2(dob.mo)}-${dob.y}` : ''])];
+  if (type === 'INF') {
+    const adult = model.air.pax[Number(p.infant_with) - 1];
+    if (adult) lines.push(`Travelling with ${esc(adult._name)}`);
+    else ctx.warn(`Passenger ${p._n} is an infant but the job does not say which adult they travel with (infant_with).`);
   }
-  const grey = '#9CA3AF';
-  const rows = pax
-    .filter((p) => upper(p.type) !== 'INF' || kinds.some((k) => segs.some((s) => !blank(p[k.key]?.[s._id]))))
-    .map((p) => {
-      const cells = segs.map((s) => {
-        const where = `Passenger ${p._n}, ${s._label}`;
-        const lines = kinds.map((k) => {
-          const v = p[k.key]?.[s._id];
-          return `<div class="x">${icon(k.icon, grey, 3)}<span>${blank(v) ? ctx.dash(k.field, where) : esc(v)}</span></div>`;
-        });
-        return `<td>${lines.join('')}</td>`;
-      });
-      return `<tr><td>${esc(p._name)}</td>${cells.join('')}</tr>`;
-    });
-  const sectorName = (s) => `${esc(s.from?.city ?? upper(s.from?.code))} - ${esc(s.to?.city ?? upper(s.to?.code))}`;
-  const nameWidth = segs.length >= 4 ? 24 : segs.length === 3 ? 28 : segs.length === 2 ? 34 : 50;
-  const table = `<table class="grid extras"><thead><tr><th style="width:${nameWidth}%">Passenger Name</th>${segs.map((s) => `<th>${sectorName(s)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>`;
-  return tableBlock(title, table, rows.length);
+  if (!blank(p.ff)) lines.push(`Frequent flyer ${code(p.ff)}`);
+  if (!blank(p.passport)) lines.push(`Passport ${code(maskPassport(p.passport))}`);
+  const { segs } = model.air;
+  const differs = segs.filter((s) => !sameBaggage(s, model.air.pax));
+  const bagText = (s) => {
+    const b = bagOf(p, s);
+    return `Check-in ${blank(b.checkin) ? DASH : esc(b.checkin)}, cabin ${blank(b.cabin) ? DASH : esc(b.cabin)}`;
+  };
+  const each = differs.length !== segs.length || new Set(differs.map(bagText)).size > 1;
+  for (const s of each ? differs : differs.slice(0, 1)) lines.push(`${each && segs.length > 1 ? `${sectorOf(s)}: ` : 'Baggage: '}${bagText(s)}`);
+  return `<div class="t-name">${blank(p._name) ? ctx.dash('Passenger name', where) : esc(p._name)}</div>${lines.filter(Boolean).map(sub).join('')}`;
 }
 
-function journeySections(model, ctx, pal) {
-  const journeys = model.air.journeys;
-  // When every journey would print the same passenger table (same tickets, same baggage), print it
-  // once after the last journey, with one Extras table across all flights (up to four columns).
-  const together = journeys.length > 1 && journeys.every((j) => passengerSignature(j, model) === passengerSignature(journeys[0], model));
-  return journeys.map((j, ji) => {
-    const segs = list(j.segments);
-    const blocks = [];
-    segs.forEach((seg, i) => {
-      if (i === 0) blocks.push(flightRow(seg, ctx, pal));
-      else blocks.push(`<div class="keep">${connectionStrip(j._connections[i - 1], pal)}${flightRow(seg, ctx, pal)}</div>`);
-    });
-    if (!together) {
-      blocks.push(passengerTable(j, model, ctx, `Passenger Details (${esc(j._label)})`));
-      const extras = extrasTable(segs, model, ctx, journeys.length > 1 ? `Extras (${esc(j._label)})` : 'Extras');
-      if (extras) blocks.push(extras);
-    } else if (ji === journeys.length - 1) {
-      blocks.push(passengerTable(journeys[0], model, ctx, `Passenger Details (${journeys.map((x) => esc(x._label)).join(' & ')})`, model.air.segs));
-      const groups = model.air.segs.length <= 4 ? [[model.air.segs, 'Extras']] : journeys.map((x) => [list(x.segments), `Extras (${esc(x._label)})`]);
-      for (const [g, title] of groups) {
-        const extras = extrasTable(g, model, ctx, title);
-        if (extras) blocks.push(extras);
-      }
-    }
-    const pnr = blank(j.pnr) ? (model.air.pnrs.length === 1 ? model.air.pnrs[0] : null) : j.pnr;
-    return section(`${esc(j._label)} Journey`, blocks, pnr ? `PNR: <span class="mono">${esc(pnr)}</span>` : '');
-  });
+function ticketCell(p, model, ctx) {
+  const tickets = list(p.eticket).map(String);
+  if (!tickets.length) return `<b class="t-code">${ctx.dash('Ticket no.', `Passenger ${p._n}`)}</b>`;
+  // One ticket per journey: say which is which.
+  const { journeys } = model.air;
+  const each = tickets.length > 1 && tickets.length === journeys.length;
+  return tickets.map((t, i) => `<div class="t-code">${each ? `<small>${esc(journeys[i]._label)}</small> ` : ''}${code(t)}</div>`).join('');
 }
+
+function seatCell(p, model, ctx) {
+  const { segs } = model.air;
+  const has = segs.filter((s) => [p.seats, p.meals, p.extra_baggage].some((x) => !blank(x?.[s._id])));
+  if (!has.length) {
+    ctx.omit('Seats and meals (not in the source: printed as "Not selected", "Meal: N/A")');
+    return line('Not selected') + sub('Meal: N/A');
+  }
+  return segs.map((s) => {
+    const [seat, meal, bag] = [p.seats, p.meals, p.extra_baggage].map((x) => (/^(?:n\/?a|none|no seat selected|not selected)$/i.test(String(x?.[s._id] ?? '').trim()) ? null : x?.[s._id]));
+    return line(`${segs.length > 1 ? `<small>${sectorOf(s)}</small> ` : ''}${blank(seat) ? 'Not selected' : /^\d/.test(seat) ? `Seat ${esc(seat)}` : esc(seat)}`)
+      + sub(dotted([`Meal: ${blank(meal) ? 'N/A' : esc(meal)}`, blank(bag) ? '' : `Extra baggage: ${esc(bag)}`]));
+  }).join('');
+}
+
+const IMAGE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=\s]+$/;
+
+function passengerSection(model, ctx) {
+  const { pax } = model.air;
+  const counts = Object.entries(PAX_WORD).map(([k, words]) => [pax.filter((p) => upper(p.type) === k).length, words]).filter(([n]) => n);
+  const known = counts.reduce((s, [n]) => s + n, 0) === pax.length;
+  const title = `Passenger details · ${known ? counts.map(([n, words]) => count(n, words)).join(', ') : count(pax.length, ['Passenger', 'Passengers'])}`;
+  // The airline's own barcode, taken from the supplier's PDF. It is never made up.
+  const barcodes = pax.some((p) => IMAGE.test(p.barcode ?? ''));
+  if (!barcodes) ctx.omit('Barcode column (no barcode for each passenger in the source)');
+  const rows = pax.map((p) => {
+    const cells = [passengerCell(p, model, ctx), ticketCell(p, model, ctx), seatCell(p, model, ctx)];
+    if (barcodes) cells.push(IMAGE.test(p.barcode ?? '') ? `<img class="barcode" src="${p.barcode.replace(/\s+/g, '')}" alt="">` : DASH);
+    return cells;
+  });
+  const widths = barcodes ? [32.7, 24.9, 23.7, 18.7] : [38, 29, 33];
+  const heads = ['Passenger', 'E-ticket no.', 'Seat / Meal', 'Barcode'].slice(0, widths.length);
+  return tableSection(title, table(heads.map((h, i) => [h, widths[i]]), rows));
+}
+
+// ---------------------------------------------------------------- hotels, in the same cards
 
 function mealText(r) {
   if (blank(r.meal_plan) && blank(r.meal_words)) return null;
-  const code = upper(r.meal_plan);
-  const words = blank(r.meal_words) ? MEAL_PLANS[code] : String(r.meal_words);
+  const plan = upper(r.meal_plan);
+  const words = blank(r.meal_words) ? MEAL_PLANS[plan] : String(r.meal_words);
   if (blank(r.meal_plan)) return esc(words);
-  return words ? `${esc(code)} – ${esc(words)}` : esc(code);
+  return words ? `${esc(plan)} – ${esc(words)}` : esc(plan);
 }
 
-function occupancy(r) {
-  const adults = blank(r.adults) ? null : Number(r.adults);
+function occupancy(r, ctx, where) {
   const ages = list(r.children_ages);
   const kids = blank(r.children) ? ages.length : Number(r.children);
-  const a = adults === null ? `${DASH} Adults` : `${adults} Adult${adults === 1 ? '' : 's'}`;
-  if (!kids) return a;
-  const agesText = ages.length ? ` (${ages.map(age).join(', ')})` : '';
-  return `${a}, ${kids} Child${kids === 1 ? '' : 'ren'}${agesText}`;
+  const adults = blank(r.adults) ? `${ctx.dash('Adults', where)} Adults` : count(Number(r.adults), PAX_WORD.ADT);
+  return kids ? `${adults}, ${count(kids, PAX_WORD.CHD)}${ages.length ? ` (${ages.map(age).join(', ')})` : ''}` : adults;
 }
 
-function hotelSections(model, ctx, pal) {
+function hotelSections(model, job, ctx) {
   const many = model.hotels.length > 1;
-  return model.hotels.map((h) => {
+  return model.hotels.flatMap((h, hi) => {
     const where = h._label;
-    const stars = blank(h.stars) ? '' : `<span class="stars">${'★'.repeat(Math.max(0, Math.min(7, Math.round(Number(h.stars)))))}</span>`;
-    const contact = [
-      `<span class="nowrap">${icon('phone', pal.brand, 3)} ${ctx.val(h.phone, 'Hotel phone', where)}</span>`,
-      blank(h.email) ? null : `<span class="nowrap">${icon('mail', pal.brand, 3)} ${esc(h.email)}</span>`,
-    ].filter(Boolean);
+    const stars = Math.max(0, Math.min(7, Math.round(Number(h.stars) || 0)));
     const payMode = upper(h.payment?.mode);
-    const chips = [
-      !h._status.unknown && (!h._status.ok || many) ? `<span class="chip ${h._status.tone}">${esc(h._status.label)}</span>` : '',
-      payMode === 'PREPAID' ? '<span class="chip neutral">Prepaid</span>' : payMode === 'PAY_AT_HOTEL' ? '<span class="chip amber">Pay at hotel</span>' : '',
-    ].join('');
-    const inTime = clock(h.checkin?.time);
-    const outTime = clock(h.checkout?.time);
-    const nights = h._nights === null ? ctx.dash('Nights', where) : `${h._nights} Night${h._nights === 1 ? '' : 's'}`;
-
-    const info = `<div class="hotel-info">
-      <div class="al-badge">${icon('bed', pal.brand, 5.2)}</div>
-      <div class="h-main">
-        <div class="h-top"><div class="h-name">${ctx.val(h.name, 'Hotel name', where)}${stars}</div><div class="chips">${chips}</div></div>
-        <div class="h-line">${icon('pin', pal.brand, 3)}<span>${ctx.val(h.address, 'Hotel address', where)}</span></div>
-        <div class="h-line">${contact.join('<span class="sep">•</span>')}</div>
-        ${blank(h.landmark) ? '' : `<div class="h-line"><span class="muted">Landmark:</span> ${esc(h.landmark)}</div>`}
-      </div>
-    </div>
-    <div class="stay">
-      <div class="in"><div class="lbl">Check-in</div><div class="d">${h._in ? fmtDayDate(h._in) : ctx.dash('Check-in date', where)}</div><div class="t">from ${inTime ? esc(inTime) : ctx.dash('Check-in time', where)}</div></div>
-      <div class="mid">${icon('moon', pal.brand, 4.6)}<div class="dur"><b>${nights}</b></div></div>
-      <div class="out"><div class="lbl">Check-out</div><div class="d">${h._out ? fmtDayDate(h._out) : ctx.dash('Check-out date', where)}</div><div class="t">by ${outTime ? esc(outTime) : ctx.dash('Check-out time', where)}</div></div>
+    const booked = !model.air && hi === 0 ? bookedOn(job, ctx) : '';
+    const confs = many ? confirmations(h) : [];
+    const head = cardHead(
+      `<div class="badge">${icon('bed', GOLD_TEXT, 5)}</div>`,
+      `${ctx.val(h.name, 'Hotel name', where)}${stars ? `<span class="stars">${icon('star', GOLD, 2.9).repeat(stars)}</span>` : ''}`,
+      [ctx.val(h.address, 'Hotel address', where), blank(h.landmark) ? '' : `Landmark: ${esc(h.landmark)}`, dotted([confs.length ? `Confirmation no. ${confs.map(code).join(', ')}` : '', booked])],
+      [statusPill(h._status), payMode === 'PREPAID' ? pill('Prepaid', 'green') : payMode === 'PAY_AT_HOTEL' ? pill('Pay at hotel', 'amber') : ''],
+    );
+    const end = (label, d, time, side) => `<div class="end ${side}">
+      <span class="term">${label}</span>
+      <div class="iata">${d ? `${pad2(d.d)} ${MON[d.mo - 1]}` : ctx.dash(`${label} date`, where)}</div>
+      <div class="time">${time ? esc(time) : ctx.dash(`${label} time`, where)}</div>
+      <div class="date">${d ? fmtLongDate(d) : ''}</div>
     </div>`;
+    const nights = h._nights === null ? ctx.dash('Nights', where) : count(h._nights, ['Night', 'Nights']);
+    const contact = [['Phone', h.phone], ['Email', h.email]].filter(([, v]) => !blank(v)).map(([label, v]) => `<span><b>${label}:</b> ${esc(v)}</span>`);
+    if (!contact.length) ctx.omit(`Hotel phone and email (${where}: not in the source)`);
+    const card = `<div class="card keep">${head}
+      <div class="c-body">${end('Check-in', h._in, clock(h.checkin?.time), 'from')}
+        <div class="mid"><b>${nights}</b>${routeLine('moon')}${h._rooms.length ? `<small>${count(h._rooms.length, ['Room', 'Rooms'])}</small>` : ''}</div>
+        ${end('Check-out', h._out, clock(h.checkout?.time), 'to')}</div>
+      ${contact.length ? `<div class="c-foot"><strong>Hotel contact</strong><span>${contact.join('<i></i>')}</span></div>` : ''}</div>`;
 
-    const blocks = [info];
-    const roomRows = h._rooms.map((r, i) => {
+    const rows = h._rooms.map((r, i) => {
       const w = `${where}, room ${i + 1}`;
-      return `<tr><td>${i + 1}</td><td>${ctx.val(r.type, 'Room type', w)}</td><td>${ctx.val(r.bed, 'Bed type', w)}</td><td>${mealText(r) ?? ctx.dash('Meal plan', w)}</td><td>${esc(occupancy(r))}</td></tr>`;
+      const guests = list(r.guests).map((g) => `<div class="t-name">${esc(personName(g))}${g?.lead ? ' <small>Lead guest</small>' : ''}</div>`).join('');
+      if (blank(r.bed)) ctx.omit(`Bed type (${w}: not in the source)`);
+      return [
+        `${guests || `<div class="t-name">${ctx.dash('Guest names', w)}</div>`}${sub(occupancy(r, ctx, w))}`,
+        `${line(`<b>${h._rooms.length > 1 ? `Room ${i + 1}: ` : ''}${ctx.val(r.type, 'Room type', w)}</b>`)}${blank(r.bed) ? '' : sub(esc(r.bed))}`,
+        line(mealText(r) ?? ctx.dash('Meal plan', w)),
+      ];
     });
-    if (!roomRows.length) ctx.dash('Room details', where);
-    else {
-      const t = `<table class="grid"><thead><tr><th style="width:8%">Room</th><th style="width:27%">Room Type</th><th style="width:15%">Bed</th><th style="width:27%">Meal Plan</th><th>Occupancy</th></tr></thead><tbody>${roomRows.join('')}</tbody></table>`;
-      blocks.push(tableBlock('Room Details', t, roomRows.length));
-    }
-    const guestRows = h._rooms.map((r, i) => {
-      const w = `${where}, room ${i + 1}`;
-      const guests = list(r.guests).map((g) => `<div>${esc(personName(g))}${g?.lead ? ' <span class="muted">(Lead guest)</span>' : ''}</div>`);
-      const ages = list(r.children_ages);
-      const kids = blank(r.children) ? ages.length : Number(r.children);
-      const kidsText = kids ? `${kids}${ages.length ? ` <span class="muted">(${ages.map((a) => esc(age(a))).join(', ')})</span>` : ''}` : '0';
-      if (blank(r.adults)) ctx.dash('Adults', w);
-      return `<tr><td>${i + 1}</td><td>${guests.length ? guests.join('') : ctx.dash('Guest names', w)}</td><td>${blank(r.adults) ? DASH : esc(r.adults)}</td><td>${kidsText}</td></tr>`;
-    });
-    if (guestRows.length) {
-      const t = `<table class="grid"><thead><tr><th style="width:8%">Room</th><th>Guest Name(s)</th><th style="width:12%">Adults</th><th style="width:22%">Children (Ages)</th></tr></thead><tbody>${guestRows.join('')}</tbody></table>`;
-      blocks.push(tableBlock('Guest Details', t, guestRows.length));
-    }
-    const inc = list(h.inclusions);
-    if (inc.length) blocks.push(`<div class="keep inner"><div class="sub-band">Inclusions</div><div class="plain">${inc.map(esc).join(' &nbsp;•&nbsp; ')}</div></div>`);
-    const right = many ? `Confirmation No.: <span class="mono">${ctx.val(h.confirmation_no, 'Hotel confirmation no.', where)}</span>` : '';
-    return section(many ? `Hotel Details – ${esc(h._label)}` : 'Hotel Details', blocks, right);
+    if (!rows.length) ctx.dash('Room details', where);
+    const inclusions = list(h.inclusions);
+    return [
+      card,
+      rows.length ? tableSection(`${many ? `${esc(h._label)} · ` : ''}Guest &amp; room details`, table([['Guests', 38], ['Room', 34], ['Meal plan', 28]], rows)) : '',
+      inclusions.length ? section('Inclusions', [infoCard(inclusions.map(esc))]) : '',
+    ];
   });
+}
+
+// ---------------------------------------------------------------- the fare
+
+function fareStrip(cells, [label, value]) {
+  return `<div class="fare keep"><div class="parts">${cells.map(([l, v]) => `<div><small>${l}</small><b>${v}</b></div>`).join('')}</div><div class="total"><small>${label}</small><b>${value}</b></div></div>`;
 }
 
 function fareSection(job, model, ctx) {
   const blocks = [];
   const mode = upper(job.request.price);
-  const row = (label, value, cls = '') => `<div class="frow ${cls}"><span class="l">${label}</span><span class="v">${value}</span></div>`;
   if (mode === 'SOURCE') {
     const sp = job.source_price;
     if (!sp) {
-      blocks.push(`<div class="keep inner fare">${row('Total Price', ctx.dash('Source price', 'fare details'), 'total')}</div>`);
+      blocks.push(fareStrip([], ['Total price', ctx.dash('Source price', 'fare details')]));
       ctx.warn('Price mode is SOURCE but the job has no source_price: the fare shows "—".');
     } else {
       const cur = sp.currency ?? 'INR';
@@ -824,9 +769,7 @@ function fareSection(job, model, ctx) {
       const total = amount(sp.total, 'source_price.total');
       const sum = lines.reduce((s, l) => s + (l.n ?? 0), 0);
       if (total !== null && lines.length && Math.abs(sum - total) > 0.5) ctx.warn(`Fare lines add up to ${money(sum, cur, sp.symbol)} but the total is ${money(total, cur, sp.symbol)}. Check the fare in the source.`);
-      const rows = lines.map((l) => row(esc(l.label), l.n === null ? DASH : money(l.n, cur, sp.symbol)));
-      rows.push(row(esc(sp.total_label ?? 'Total Price'), total === null ? ctx.dash('Total price', 'fare details') : money(total, cur, sp.symbol), 'total'));
-      blocks.push(`<div class="keep inner fare">${rows.join('')}</div>`);
+      blocks.push(fareStrip(lines.map((l) => [esc(l.label), l.n === null ? DASH : money(l.n, cur, sp.symbol)]), [esc(/^total$/i.test(sp.total_label ?? 'total') ? 'Total price' : sp.total_label), total === null ? ctx.dash('Total price', 'fare details') : money(total, cur, sp.symbol)]));
     }
   } else if (mode === 'CUSTOM') {
     const c = job.request.custom ?? {};
@@ -834,21 +777,22 @@ function fareSection(job, model, ctx) {
     if (n === null) fail('Price is CUSTOM but request.custom.amount is missing: ask the user for the amount.');
     const gst = amount(c.gst, 'request.custom.gst');
     const cur = c.currency ?? 'INR';
-    let rows;
-    if (gst === null) rows = [row('Total amount paid', money(n, cur), 'total')];
-    else if (upper(c.gst_mode) === 'EXTRA') rows = [row('Amount', money(n, cur)), row('GST', money(gst, cur)), row('Total amount paid', money(n + gst, cur), 'total')];
-    else rows = [row('Total amount paid', money(n, cur), 'total'), row('Includes GST', money(gst, cur), 'gst')];
-    blocks.push(`<div class="keep inner fare">${rows.join('')}</div>`);
+    const extra = upper(c.gst_mode) === 'EXTRA';
+    const cells = gst === null ? [] : extra ? [['Amount', money(n, cur)], ['GST', money(gst, cur)]] : [['Includes GST', money(gst, cur)]];
+    blocks.push(fareStrip(cells, ['Total amount paid', money(extra && gst !== null ? n + gst : n, cur)]));
   }
   // Amounts payable at the hotel are shown whatever the price mode.
   for (const h of model.hotels ?? []) {
     for (const p of list(h.payment?.pay_at_hotel)) {
       const n = amount(p.amount, `${h._label} pay_at_hotel`);
-      const which = model.hotels.length > 1 ? ` <span class="small">(${esc(h._label)})</span>` : '';
-      blocks.push(`<div class="keep payhotel"><b>Payable at hotel: ${n === null ? DASH : money(n, p.currency ?? 'INR', p.symbol)}</b>${blank(p.note) ? '' : ` &nbsp;–&nbsp; ${esc(p.note)}`}${which}</div>`);
+      const which = model.hotels.length > 1 ? ` (${esc(h._label)})` : '';
+      blocks.push(`<div class="keep payhotel"><b>Payable at hotel: ${n === null ? DASH : money(n, p.currency ?? 'INR', p.symbol)}</b>${blank(p.note) ? '' : ` – ${esc(p.note)}`}${which}</div>`);
     }
   }
-  return section('FARE DETAILS', blocks);
+  const contact = blank(job.request.customer) ? '' : `<div class="contact">Booking contact <b>${esc(job.request.customer)}</b></div>`;
+  if (!blocks.length) return contact;
+  blocks[blocks.length - 1] += contact;
+  return section('Fare details', blocks);
 }
 
 // ---------------------------------------------------------------- any other document, as it is
@@ -879,19 +823,19 @@ function documentSections(job, ctx, terms, names) {
   for (const raw of list(job.document?.blocks)) {
     const b = { ...raw, h: raw.h && unnamed(raw.h), p: raw.p && unnamed(raw.p) };
     if (b.h) {
-      if (allowed(b.h)) html.push({ head: true, html: b.big ? `<div class="section">${band(esc(b.h))}</div>` : `<div class="inner"><div class="doc-h">${esc(b.h)}</div></div>` });
+      if (allowed(b.h)) html.push({ head: true, html: b.big ? heading(esc(b.h)) : `<div class="doc-h">${esc(b.h)}</div>` });
     } else if (b.p) {
       // Sentence by sentence, so one supplier name does not take the whole paragraph with it.
       const text = String(b.p).split(/(?<=[.!?])(?<!\b(?:Rs|No|Nos|Mr|Mrs|Ms|Dr|St|approx)\.)\s+(?=[A-Z0-9])/i).filter(allowed).join(' ');
       // A name can also stand across two sentences.
-      if (text && !blocked.some((re) => re.test(text))) html.push({ html: `<div class="keep inner"><p class="doc-p">${esc(text)}</p></div>` });
+      if (text && !blocked.some((re) => re.test(text))) html.push({ html: `<p class="doc-p keep">${esc(text)}</p>` });
     } else {
       // The supplier's cells go one by one; a price takes its whole line.
       const cells = list(b.cells).map(([x, t]) => [Number(x), unnamed(t)]).filter((c) => clearOf(c[1]) || allowed(c[1]));
       if (!cells.length || !allowed(cells.map((c) => c[1]).join(' '))) continue;
       const widths = cells.map((c, i) => Math.max(0.01, (cells[i + 1]?.[0] ?? 1) - c[0]));
       const columns = [Math.max(0, cells[0][0]), ...widths].map((w) => `minmax(0,${w.toFixed(3)}fr)`).join(' ');
-      html.push({ html: `<div class="keep inner"><div class="doc-row" style="grid-template-columns:${columns}"><span></span>${cells.map((c) => `<span>${esc(c[1])}</span>`).join('')}</div></div>` });
+      html.push({ html: `<div class="doc-row keep" style="grid-template-columns:${columns}"><span></span>${cells.map((c) => `<span>${esc(c[1])}</span>`).join('')}</div>` });
     }
   }
   if (!html.length) fail('Nothing of this document is left to print.');
@@ -917,10 +861,10 @@ function collectNotes(job, model, ctx) {
   if (model.air) {
     for (const p of model.air.pax) {
       for (const s of list(p.ssr)) {
-        const code = upper(s.code);
-        const text = s.text ?? SSR_TEXT[code];
+        const ssr = upper(s.code);
+        const text = s.text ?? SSR_TEXT[ssr];
         const segs = list(s.segments).map((id) => model.air.segs.find((x) => x._id === id)?._label ?? id);
-        ctx.note(`${esc(code)}${text ? ` – ${esc(text)}` : ''} &nbsp;•&nbsp; ${esc(p._name)}${segs.length ? ` &nbsp;•&nbsp; ${segs.map(esc).join(', ')}` : ''}`);
+        ctx.note(`${esc(ssr)}${text ? ` – ${esc(text)}` : ''} &nbsp;•&nbsp; ${esc(p._name)}${segs.length ? ` &nbsp;•&nbsp; ${segs.map(esc).join(', ')}` : ''}`);
       }
     }
     for (const j of model.air.journeys) {
@@ -958,222 +902,192 @@ function collectNotes(job, model, ctx) {
   }
 }
 
-/** A long list that may run on to the next page, as blocks: its heading stays with the first points, and no point is split. */
-function flowList(head, items, keepFirst = 2) {
-  const lead = items.slice(0, keepFirst);
-  const rest = items.slice(keepFirst);
-  return [`<div class="keep inner bullets">${head}${bulletList(lead)}</div>`, ...(rest.length ? [`<div class="inner bullets flow">${bulletList(rest)}</div>`] : [])];
+/** Points in a card, two columns when there are more than a few. A very long card may run over the page. */
+function infoCard(items) {
+  const length = items.map((i) => plainText(i.html ?? i).length).reduce((a, b) => a + b, 0);
+  const cls = [items.length > 3 ? 'two' : '', length < 3000 ? 'keep' : 'runs'].filter(Boolean).join(' ');
+  return `<div class="info ${cls}"><ul>${items.map((i) => (typeof i === 'string' ? `<li>${i}</li>` : `<li class="${i.warn ? 'warn' : ''}">${i.html}</li>`)).join('')}</ul></div>`;
 }
 
-function bulletList(items) {
-  return `<ul>${items.map((i) => (typeof i === 'string' ? `<li>${i}</li>` : `<li class="${i.cls ?? ''}">${i.html}</li>`)).join('')}</ul>`;
+/** A section of points. A long card only keeps its heading with its first lines. */
+function infoList(title, items) {
+  if (!items.length) return '';
+  const card = infoCard(items);
+  return card.startsWith('<div class="info keep') || card.startsWith('<div class="info two keep') ? section(title, [card]) : `<div class="stay-with">${heading(title)}</div>${card}`;
 }
 
-function notesSection(ctx) {
-  if (!ctx.notes.length) return '';
-  return section('Special Notes', [`<div class="keep inner bullets">${bulletList(ctx.notes.map((n) => ({ html: n.html, cls: n.warn ? 'warn' : '' })))}</div>`]);
-}
-
-function infoSection(model, ctx, kind) {
-  const blocks = [];
+function infoSections(model, ctx, kind) {
+  const out = [];
+  const pkg = kind === 'PKG';
   if (model.air) {
-    const rules = model.air.air.rules ?? {};
-    const sub = [...(blank(rules.refundable) ? [] : [esc(rules.refundable)]), ...list(rules.cancellation).map(esc), ...list(rules.change).map(esc)];
-    const cancel = sub.length ? `Cancellation / change on this ticket:${bulletList(sub)}` : `Cancellation / change on this ticket: ${ctx.dash('Cancellation / change rules', 'important information')}`;
-    // The company's own terms for a domestic or an international trip, then this ticket's rules.
-    const intl = model.air.air._intl;
-    const items = [
-      ...list(companyTerms()[intl ? 'air_international' : 'air_domestic']).map(esc),
-      cancel,
-      ...list(model.air.air.info).map(esc),
-    ];
-    const head = `${kind === 'PKG' ? 'Flights · ' : ''}Terms &amp; Conditions (${intl ? 'International' : 'Domestic'})`;
-    blocks.push(...flowList(`<div class="info-h">${head}</div>`, items));
+    const { rules = {}, info, _intl } = model.air.air;
+    out.push(infoList(pkg ? 'Important information · Flights' : 'Important information', list(companyTerms()[_intl ? 'air_international' : 'air_domestic']).map(esc)));
+    // This ticket's own rules, word for word.
+    const own = [...(refundText(rules) || blank(rules.refundable) ? [] : [rules.refundable]), ...list(rules.cancellation), ...list(rules.change)];
+    if (!own.length) ctx.omit('Cancellation / change rules (not in the source)');
+    out.push(infoList('Rules of this ticket', [...own, ...list(info)].map(esc)));
   }
   const hotels = model.hotels ?? [];
-  if (hotels.length) {
-    // The company's hotel terms once, then each hotel's own times, cancellation policy and rules.
-    const head = `${kind === 'PKG' ? (hotels.length > 1 ? 'Hotels · ' : 'Hotel · ') : ''}Terms &amp; Conditions`;
-    blocks.push(...flowList(`<div class="info-h">${head}</div>`, list(companyTerms().hotel).map(esc)));
-  }
+  if (hotels.length) out.push(infoList(pkg ? 'Important information · Hotel' : 'Important information', list(companyTerms().hotel).map(esc)));
   for (const h of hotels) {
+    // Each hotel's own cancellation policy and rules, word for word.
     const pol = h.policies ?? {};
-    const inTime = clock(h.checkin?.time);
-    const outTime = clock(h.checkout?.time);
     const cancel = list(pol.cancellation);
-    const items = [
-      `Check-in from ${inTime ? esc(inTime) : DASH}, check-out by ${outTime ? esc(outTime) : DASH}.`,
-      cancel.length ? `Cancellation policy:${bulletList(cancel.map(esc))}` : `Cancellation policy: ${ctx.dash('Hotel cancellation policy', h._label)}`,
-      ...list(pol.id).map(esc),
-      ...list(pol.other).map(esc),
-    ];
-    blocks.push(`<div class="keep inner bullets"><div class="info-h">${esc(h._label)}</div>${bulletList(items)}</div>`);
+    if (!cancel.length) ctx.omit(`Hotel cancellation policy (${h._label}: not in the source)`);
+    out.push(infoList(`Hotel policy${hotels.length > 1 ? ` · ${esc(h._label)}` : ''}`, [...cancel.map((c) => (/cancel|refund|no.?show/i.test(c) ? esc(c) : `Cancellation: ${esc(c)}`)), ...list(pol.id).map(esc), ...list(pol.other).map(esc)]));
   }
-  return section('Important Information', blocks);
+  return out;
 }
 
 // ---------------------------------------------------------------- header, footer, page
 
 function headerInner(profile, logoUri, docTitle) {
-  const pal = profile.palette;
-  const sep = '&nbsp;&nbsp;·&nbsp;&nbsp;';
-  const line = (html) => `<div style="font-size:8.5pt;line-height:1.45;color:${GREY_TEXT}">${html}</div>`;
-  return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8mm;padding:0 5mm">
-      <div style="min-width:0">
-        <div style="display:flex;align-items:center;gap:3mm">
-          <span style="font-size:19pt;font-weight:400;color:${GREY_TEXT};line-height:1.15">${esc(docTitle)}</span>
-          <span style="font-size:6.8pt;font-weight:600;letter-spacing:.14em;color:${LABEL};border:.6pt solid #B8BEC7;border-radius:1mm;padding:.5mm 1.6mm">CUSTOMER COPY</span>
-        </div>
-        <div style="font-size:11pt;font-weight:700;color:${pal.brand};text-transform:uppercase;letter-spacing:.02em;margin:1.4mm 0 .5mm">${esc(profile.name)}</div>
-        ${line(`Email: ${esc(profile.email)}${sep}Website: ${esc(profile.website)}`)}
-        ${line(`Phone: ${esc(profile.phone)}`)}
-        ${line(`Address: ${esc(profile.address)}`)}
-      </div>
-      <img src="${logoUri}" style="display:block;flex:none;max-width:45mm;max-height:18mm;object-fit:contain">
-    </div>
-    <div style="border-top:1pt dashed ${GREY_TEXT};margin-top:3mm"></div>`;
+  return `<div style="display:flex;height:8.2pt"><div style="width:70.7%;background:${NAVY}"></div><div style="flex:1;background:${GOLD}"></div></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;height:51pt;margin-top:11.3pt;padding:0 ${MARGIN}mm">
+      <img src="${logoUri}" style="display:block;max-width:${profile.logoWidth}pt;max-height:51pt;margin-left:5pt;object-fit:contain">
+      <span style="font-family:'Tinos Doc',serif;font-weight:700;font-size:24pt;letter-spacing:.04em;margin-right:-.04em;color:${NAVY};white-space:nowrap">${esc(docTitle)}</span>
+    </div>`;
 }
 
-function footerInner(profile) {
-  const sep = '&nbsp; • &nbsp;';
-  const bar = profile.palette.bar.map((c) => `<div style="flex:1;background:${c}"></div>`).join('');
-  return `<div style="border-top:.5pt solid #D1D5DB;padding-top:1.6mm;text-align:center;font-size:8pt;line-height:1.4;color:${LABEL}">
-      <div>${esc(profile.name)}${sep}${esc(profile.address)}${sep}GSTIN: ${esc(profile.gstin)}</div>
-      <div>24x7 Emergency: ${esc(profile.emergency)}${sep}${esc(profile.email)}</div>
-      <div><i>${esc(profile.footer_note)}</i>${sep}This is a computer-generated document; no signature required.${sep}Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>
+/** pages: "Page X of Y" is printed only when a copy has more than one page. */
+function footerInner(profile, pages) {
+  const number = pages ? `<div style="position:absolute;left:0;right:0;bottom:3.5pt;text-align:center;font-size:6.5pt;color:#B9C8DA">Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>` : '';
+  const contacts = [profile.phone && `<b style="color:${GOLD_TEXT}">${esc(profile.phone)}</b>`, profile.website && esc(profile.website)].filter(Boolean);
+  const tagline = blank(profile.tagline) ? '' : `<span style="width:.7pt;height:9pt;background:#5E7A9B"></span><span style="font-size:7.3pt;font-weight:700;letter-spacing:.2em;text-transform:uppercase;color:${GOLD_TEXT}">${esc(profile.tagline)}</span>`;
+  return `<div style="position:relative;display:flex;justify-content:space-between;align-items:center;height:44.8pt;padding:0 ${MARGIN}mm;background:${NAVY};color:#fff;white-space:nowrap">
+      <div style="display:flex;align-items:center;gap:8.5pt"><span style="font-family:'Tinos Doc',serif;font-size:12pt">${esc(profile.name)}</span>${tagline}</div>
+      <div style="font-size:8.5pt">${contacts.join('<span style="color:#9DB0C6"> &nbsp;·&nbsp; </span>')}</div>${number}
     </div>
-    <div style="display:flex;height:2.4mm;margin-top:2mm">${bar}</div>`;
+    <div style="height:6pt;background:${GOLD}"></div>`;
 }
 
 // One file per weight: Chromium turns a variable font into drawings, which makes the PDF five times larger.
+// Arimo and Tinos have the widths of Arial and Times New Roman, and Archivo Black stands in for Arial Black.
 const FONTS = [
-  ['Inter Doc', 'Inter-Regular', 400], ['Inter Doc', 'Inter-Medium', 500], ['Inter Doc', 'Inter-SemiBold', '600 650'], ['Inter Doc', 'Inter-Bold', 700], ['Inter Doc', 'Inter-ExtraBold', 800],
-  ['Mono Doc', 'RobotoMono-Medium', 500], ['Mono Doc', 'RobotoMono-Bold', '600 700'],
+  ['Arimo Doc', 'Arimo-Regular', 400], ['Arimo Doc', 'Arimo-Bold', 700], ['Tinos Doc', 'Tinos-Regular', 400], ['Tinos Doc', 'Tinos-Bold', 700], ['Black Doc', 'ArchivoBlack-Regular', '400 900'],
 ];
 let fontCss = null;
 function fontFaces() {
   fontCss ??= FONTS.map(([family, file, weight]) => {
     const data = fs.readFileSync(path.join(ROOT, 'assets', 'fonts', `${file}.ttf`)).toString('base64');
-    return { family, weight, css: `@font-face{font-family:'${family}';src:url(data:font/ttf;base64,${data}) format('truetype');font-weight:${weight};font-style:normal}` };
+    return { family, css: `@font-face{font-family:'${family}';src:url(data:font/ttf;base64,${data}) format('truetype');font-weight:${weight};font-style:normal}` };
   });
   const join = (keep) => fontCss.filter(keep).map((f) => f.css).join('');
-  return { page: join(() => true), template: join((f) => f.family === 'Inter Doc' && [400, '600 650', 700].includes(f.weight)) };
+  return { page: join(() => true), template: join((f) => f.family !== 'Black Doc') };
 }
 
-function templateFrame(fonts, inner, paddingCss) {
-  return `<style>${fonts.template}</style><div style="width:100%;box-sizing:border-box;padding:${paddingCss};font-family:'Inter Doc',Inter,Roboto,Helvetica,Arial,sans-serif;font-feature-settings:'calt' 0;-webkit-print-color-adjust:exact;print-color-adjust:exact">${inner}</div>`;
+/** Chromium pads the header and footer by 5.3 mm; without that the coloured bars reach the paper's edge. */
+function templateFrame(fonts, inner) {
+  return `<style>${fonts.template}#header,#footer{padding:0 !important}</style><div style="width:100%;font-family:'Arimo Doc',Arial,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact">${inner}</div>`;
 }
 
-function css(pal) {
-  return `
+const CSS = `
   @page { size: A4; }
   * { box-sizing: border-box; }
   html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  body { margin: 0; font-family: 'Inter Doc', Inter, Roboto, Helvetica, Arial, sans-serif; font-size: 9.5pt; line-height: 1.4; color: #1F2937; font-feature-settings: 'calt' 0; }
-  :root { --brand: ${pal.brand}; --brand-light: ${pal.brandLight}; --accent: ${pal.accent}; --grey: ${GREY_TEXT}; --label: ${LABEL}; --rule: ${RULE}; --head: ${HEAD_BG}; }
-  b { font-weight: 650; }
-  .mono { font-family: 'Mono Doc', 'Roboto Mono', Consolas, monospace; white-space: nowrap; font-weight: 500; }
-  .nowrap { white-space: nowrap; }
-  .muted { color: var(--label); }
-  .small { font-size: 8.5pt; }
-  .keep { break-inside: avoid; page-break-inside: avoid; }
-  .measure { position: absolute; left: 0; top: 0; visibility: hidden; width: ${PAGE_W}mm; padding: 0 ${MARGIN}mm; }
-  .inner { padding: 0 5mm; }
-  .inner.top { padding-top: 1mm; }
+  body { margin: 0; font-family: 'Arimo Doc', Arial, sans-serif; font-size: 8.6pt; line-height: 1.3; color: ${INK}; }
+  b, strong { font-weight: 700; }
+  .keep { break-inside: avoid; }
+  .stay-with { break-inside: avoid; break-after: avoid; }
+  .code { white-space: nowrap; }
+  .dot { margin: 0 .22em; }
 
-  .wm { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%) rotate(-35deg); white-space: nowrap; font-weight: 800; letter-spacing: .04em; color: rgba(185, 28, 28, .11); z-index: 50; pointer-events: none; }
-  .wm.sample { color: rgba(107, 114, 128, .14); }
+  .wm { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%) rotate(-35deg); white-space: nowrap; font-weight: 700; letter-spacing: .04em; color: rgba(185, 28, 28, .13); z-index: 50; }
 
-  .pill { display: inline-block; border-radius: 1.2mm; padding: .5mm 2.4mm; color: #fff; font-weight: 600; font-size: 8.8pt; line-height: 1.35; }
-  .pill.code { background: var(--accent); }
-  .pill.code .mono { font-weight: 600; letter-spacing: .05em; }
-  .pill.green { background: #008000; } .pill.amber { background: #B45309; } .pill.red { background: #B91C1C; }
-  .prepared { margin-top: 2.4mm; font-size: 9.5pt; }
+  h2 { display: flex; align-items: center; gap: 9pt; margin: 0; padding: 10.6pt 0 9.8pt; font-size: 7.5pt; line-height: 9pt; font-weight: 700; letter-spacing: .235em; text-transform: uppercase; color: ${NAVY}; }
+  h2::after { content: ''; flex: 1; min-width: 10pt; border-top: .75pt solid ${LINE}; }
 
-  table.grid { width: 100%; border-collapse: collapse; table-layout: fixed; }
-  table.grid th { background: var(--head); color: var(--grey); font-weight: 650; font-size: 9pt; text-align: left; padding: 1.8mm 2.6mm; border: .75pt solid var(--rule); vertical-align: middle; }
-  table.grid th .th-sub { font-weight: 400; font-size: 7.8pt; }
-  table.grid td { padding: 1.9mm 2.6mm; border: .75pt solid var(--rule); vertical-align: middle; font-size: 9.3pt; }
-  table.grid tr { break-inside: avoid; }
-  table.summary td { font-size: 9.5pt; }
-  .ptype { color: var(--label); font-size: 8.5pt; }
-  .sub { font-size: 8.2pt; color: var(--label); margin-top: .3mm; }
-  .x { display: flex; align-items: center; gap: 1.6mm; color: #4B5563; font-size: 8.8pt; line-height: 1.55; }
+  .hero { display: flex; min-height: 54.7pt; border-radius: 8pt; background: ${NAVY}; color: #fff; }
+  .hero > div { flex: 1 1 0; min-width: 0; padding: 11.2pt 10pt 9pt 17pt; border-left: .75pt solid #3D5A7D; }
+  .hero > div:first-child { flex-grow: 1.1; border-left: 0; }
+  .hero small { display: block; font-size: 6.8pt; line-height: 8pt; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; color: ${GOLD_TEXT}; }
+  .hero b { display: block; margin-top: 3.6pt; line-height: 1.15; }
+  .hero .who { font-size: 12.9pt; }
+  .hero .who.long { font-size: 10pt; }
+  .hero .ref { font-size: 17.5pt; letter-spacing: .08em; margin-top: 2.4pt; color: ${GOLD_TEXT}; }
+  .hero .ref.long { font-size: 11pt; letter-spacing: .03em; margin-top: 4pt; }
 
-  .section { margin-top: 5mm; }
-  .band { display: flex; justify-content: space-between; align-items: center; background: var(--brand-light); border-bottom: 1.5pt solid var(--brand); padding: 2.2mm 5mm; }
-  .band-title { color: var(--brand); font-weight: 700; font-size: 11.5pt; }
-  .band-right { color: var(--grey); font-weight: 650; font-size: 9.5pt; }
-  .band-right .mono { font-weight: 650; }
-  .sub-band { background: var(--head); color: var(--brand); font-weight: 700; font-size: 9.5pt; padding: 1.8mm 2.6mm; margin: 3mm 0 2mm; }
+  .card { margin-top: 11.8pt; border: .75pt solid ${LINE}; border-radius: 8pt; overflow: hidden; }
+  .c-head { display: flex; align-items: center; gap: 8.7pt; min-height: 42.5pt; padding: 6pt 17.5pt; background: ${LIGHT}; border-bottom: .75pt solid ${LIGHT_LINE}; }
+  .badge { flex: none; width: 27.7pt; height: 27.7pt; border-radius: 4pt; object-fit: contain; }
+  div.badge { display: flex; align-items: center; justify-content: center; background: ${NAVY}; color: ${GOLD_TEXT}; font-weight: 700; font-size: 11pt; }
+  .c-title { flex: 1; min-width: 0; font-size: 8pt; line-height: 1.3; color: ${GREY}; }
+  .c-title > b { display: block; margin-bottom: 1.6pt; font-size: 11pt; line-height: 1.2; color: ${NAVY}; }
+  .stars { margin-left: 4pt; white-space: nowrap; }
+  .stars svg { vertical-align: -1pt; }
+  .pills { display: flex; align-items: center; gap: 6pt; flex: none; }
+  .pill { padding: 4pt 8.8pt; border-radius: 20pt; font: 7pt/9.4pt 'Black Doc', sans-serif; letter-spacing: .14em; text-transform: uppercase; color: #fff; }
+  .pill.green { background: #23875E; } .pill.amber { background: #B45309; } .pill.red { background: #B91C1C; }
+  .pill.line { padding: 2.4pt 8.4pt; border: .9pt solid ${GOLD}; background: #fff; color: ${NAVY}; font-family: 'Arimo Doc', Arial, sans-serif; font-weight: 700; }
 
-  .flight { display: grid; grid-template-columns: 43mm 1fr 21mm 1fr; gap: 3mm; align-items: start; padding: 4mm 5mm 2mm; }
-  .al { display: flex; gap: 2.4mm; align-items: flex-start; }
-  .al-badge { width: 9.5mm; height: 9.5mm; border-radius: 1.6mm; background: var(--brand-light); color: var(--brand); font-weight: 800; font-size: 9pt; display: flex; align-items: center; justify-content: center; flex: none; overflow: hidden; }
-  .al-badge.img { background: transparent; }
-  .al-badge img { width: 100%; height: 100%; object-fit: contain; }
-  .al-name { color: var(--brand); font-weight: 700; font-size: 10pt; line-height: 1.25; }
-  .al-no { color: var(--brand); font-size: 9pt; }
-  .al-cabin { color: var(--accent); font-size: 9pt; }
-  .al-op { color: var(--label); font-size: 8pt; }
-  .chip { display: inline-block; margin-top: .6mm; font-size: 7.5pt; font-weight: 700; letter-spacing: .05em; padding: .3mm 1.6mm; border-radius: 1mm; border: .6pt solid currentColor; }
-  .chip.green { color: #008000; } .chip.amber { color: #B45309; } .chip.red { color: #B91C1C; } .chip.neutral { color: #4B5563; }
-  .ep .when { font-size: 9.3pt; color: #374151; white-space: nowrap; }
-  .ep .when b { font-size: 11.5pt; color: #111827; }
-  .ep .city { color: var(--brand); font-weight: 700; font-size: 11pt; margin-top: .7mm; }
-  .ep .ap { color: var(--label); font-size: 8.3pt; line-height: 1.3; margin-top: .3mm; }
-  .ep.to { text-align: right; }
-  .plus { color: var(--accent); font-weight: 700; font-size: 8pt; margin-left: .4mm; }
-  .mid { display: flex; flex-direction: column; align-items: center; padding-top: .6mm; }
-  .mid .dur { font-size: 8.5pt; color: var(--label); margin-top: .4mm; white-space: nowrap; }
-  .mid .stops { font-size: 8pt; color: var(--label); }
+  .c-body { display: flex; justify-content: space-between; padding: 6.4pt 20pt 8.2pt; }
+  .end { width: 33%; }
+  .end.to { text-align: right; }
+  .iata { font: 700 23pt/27pt 'Tinos Doc', serif; color: ${NAVY}; }
+  .time { margin-top: 3.4pt; font: 14pt/17pt 'Black Doc', sans-serif; color: ${INK}; }
+  .time sup { font-size: 7.5pt; color: #A97E22; margin-left: 1.5pt; line-height: 0; }
+  .date { margin-top: 1.8pt; font-size: 8.6pt; color: ${GREY}; }
+  .city { margin-top: 3.6pt; font-size: 9.6pt; line-height: 11.4pt; font-weight: 700; color: ${NAVY}; }
+  .airport { margin-top: 1pt; font-size: 7.8pt; color: ${GREY}; }
+  .term { display: inline-block; margin-top: 4.2pt; padding: 2pt 7pt; border-radius: 2.6pt; background: ${NAVY}; color: ${GOLD_TEXT}; font-size: 7pt; line-height: 7.9pt; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+  .mid { align-self: center; width: 150pt; padding: 0 1.5pt; text-align: center; }
+  .mid b { font: 10.2pt/13pt 'Black Doc', sans-serif; color: ${NAVY}; }
+  .route { display: flex; align-items: center; justify-content: center; gap: 5.5pt; margin: 7.4pt 0 7pt; }
+  .route i { flex: 1; border-top: .9pt dashed ${GOLD}; }
+  .mid small { display: block; font-size: 7.4pt; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: ${GREY}; }
+  .mid em { display: block; margin-top: 2pt; font-size: 7.6pt; font-style: normal; color: ${GREY}; }
 
-  .layover { margin: 1mm 5mm 1mm; background: #F3F4F6; border-radius: 1.4mm; padding: 1.6mm 3mm; font-size: 8.8pt; color: #374151; display: flex; align-items: center; gap: 2mm; flex-wrap: wrap; }
-  .layover .warn { color: #B45309; font-weight: 700; margin-left: auto; }
+  .c-foot { display: flex; justify-content: space-between; align-items: center; gap: 10pt; min-height: 28.6pt; padding: 5pt 20pt; background: ${LIGHT}; border-top: .75pt solid ${LIGHT_LINE}; font-size: 8.7pt; color: ${NAVY}; }
+  .c-foot strong { flex: none; font: 7pt/10pt 'Black Doc', sans-serif; letter-spacing: .15em; text-transform: uppercase; }
+  .c-foot > span { display: flex; align-items: center; text-align: right; font-weight: 700; }
+  .c-foot b { font-family: 'Black Doc', sans-serif; }
+  .c-foot i { height: 10pt; margin: 0 11.5pt; border-left: .75pt solid ${LIGHT_LINE}; }
 
-  .hotel-info { display: flex; gap: 2.6mm; padding: 4mm 5mm 1mm; }
-  .h-main { flex: 1; min-width: 0; }
-  .h-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 3mm; }
-  .h-name { color: var(--brand); font-weight: 700; font-size: 12pt; line-height: 1.25; }
-  .stars { color: var(--accent); font-size: 10pt; letter-spacing: .3mm; margin-left: 1.6mm; }
-  .chips { display: flex; gap: 1.4mm; flex: none; }
-  .h-line { display: flex; align-items: center; gap: 1.4mm; flex-wrap: wrap; font-size: 9pt; color: #374151; margin-top: .8mm; }
-  .h-line .sep { color: #D1D5DB; margin: 0 1.2mm; }
-  .h-line span.nowrap { display: inline-flex; align-items: center; gap: 1.2mm; }
-  .stay { display: grid; grid-template-columns: 1fr 26mm 1fr; gap: 3mm; align-items: center; padding: 3mm 5mm 1mm 16.9mm; }
-  .stay .lbl { font-size: 8.3pt; color: var(--label); text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
-  .stay .d { color: var(--brand); font-weight: 700; font-size: 11pt; margin-top: .3mm; }
-  .stay .t { font-size: 9pt; color: #374151; }
-  .stay .out { text-align: right; }
-  .plain { font-size: 9.2pt; color: #374151; padding: 0 2.6mm; }
+  .layover { display: flex; align-items: center; justify-content: center; gap: 5pt; margin-top: 8pt; padding: 5pt 12pt; border: .75pt dashed ${GOLD}; border-radius: 6pt; background: #FFFCF5; font-size: 8.2pt; color: ${TEXT}; }
+  .layover + .card { margin-top: 8pt; }
+  .warn { color: #B45309; }
 
-  .fare { padding-top: 3mm; }
-  .frow { display: grid; grid-template-columns: 50% 50%; padding: 1.3mm 0; font-size: 9.5pt; }
-  .frow .l { color: var(--grey); font-weight: 650; }
-  .frow .v { color: #374151; }
-  .frow.total .l, .frow.total .v { color: #111827; font-weight: 700; font-size: 10.3pt; }
-  .frow.gst .l, .frow.gst .v { color: var(--label); font-weight: 400; font-size: 9pt; }
-  .payhotel { margin: 2.6mm 5mm 0; border: 1pt solid #F59E0B; background: #FFFBEB; color: #B45309; border-radius: 1.6mm; padding: 2.2mm 3.5mm; font-size: 9.5pt; }
-  .section > .keep > .payhotel:first-of-type { margin-top: 3mm; }
+  .t-box { border: .75pt solid ${LINE}; border-radius: 8pt; overflow: hidden; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  th { height: 22.5pt; padding: 0 9.6pt; background: ${NAVY}; color: ${GOLD_TEXT}; font-size: 6.6pt; letter-spacing: .16em; text-transform: uppercase; text-align: left; }
+  td { height: 32.7pt; padding: 4.6pt 9.6pt; border-top: .75pt solid ${LINE}; vertical-align: middle; overflow-wrap: anywhere; }
+  tr { break-inside: avoid; }
+  tbody tr:nth-child(odd) { background: #F5F9FE; }
+  .t-name, .t-code { font-size: 8.6pt; font-weight: 700; color: ${NAVY}; }
+  .t-main { font-size: 8.5pt; }
+  .t-sub + .t-main { margin-top: 3pt; }
+  .t-sub { font-size: 7.4pt; color: ${GREY}; }
+  td small { font-size: 7.2pt; font-weight: 400; color: ${GREY}; }
+  .barcode { display: block; width: 67.8pt; height: 22.8pt; }
 
-  .doc-h { color: var(--brand); font-weight: 700; font-size: 10.5pt; margin: 3mm 0 .8mm; }
-  .doc-p { margin: 1.4mm 0; font-size: 9.3pt; color: #374151; line-height: 1.5; }
-  .doc-row { display: grid; padding: .6mm 0; font-size: 9.1pt; color: #374151; overflow-wrap: anywhere; }
-  .doc-row > span:not(:last-child) { padding-right: 2mm; }
+  .fare { display: flex; border: .75pt solid ${LIGHT_LINE}; border-radius: 8pt; overflow: hidden; background: ${LIGHT}; }
+  .fare .parts { flex: 1; display: flex; flex-wrap: wrap; }
+  .fare .parts > div { flex: 1 1 auto; border-right: .75pt solid ${LIGHT_LINE}; margin-bottom: -1px; border-bottom: .75pt solid ${LIGHT_LINE}; }
+  .fare .parts > div, .fare .total { min-height: 48.6pt; padding: 9.6pt 11.2pt 8pt; }
+  .fare .total { display: flex; flex-direction: column; justify-content: flex-start; min-width: 84pt; background: ${NAVY}; }
+  .fare small { display: block; font-size: 6.3pt; line-height: 7.6pt; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: ${GREY}; }
+  .fare b { display: block; margin-top: 4.8pt; font: 700 10.5pt/13pt 'Black Doc', 'Arimo Doc', sans-serif; white-space: nowrap; color: ${NAVY}; }
+  .fare .total small { color: ${GOLD_TEXT}; }
+  .fare .total b { font-size: 13pt; line-height: 16pt; color: #fff; }
+  .payhotel { margin-top: 7pt; border: .9pt solid #F59E0B; border-radius: 6pt; background: #FFFBEB; color: #B45309; padding: 6pt 11pt; }
+  h2 + .payhotel { margin-top: 0; }
+  .contact { margin-top: 6pt; text-align: right; font-size: 8pt; line-height: 10pt; color: ${GREY}; }
+  .contact b { margin-left: 2pt; color: ${NAVY}; }
 
-  .bullets { padding-top: 2.6mm; }
-  .bullets ul { margin: 0; padding-left: 4.4mm; }
-  .bullets li { color: #4B5563; font-size: 9pt; line-height: 1.55; margin: .7mm 0; }
-  .bullets li::marker { color: #C4C4C4; }
-  .bullets li.warn { color: #B45309; font-weight: 600; }
-  .bullets ul ul { margin-top: .3mm; }
-  .bullets ul ul li { margin: .2mm 0; }
-  .info-h { color: var(--brand); font-weight: 700; font-size: 9.5pt; margin: 1mm 0 .6mm; }
-  .bullets + .bullets { padding-top: 1.6mm; }
-  .bullets.flow, .bullets + .bullets.flow { padding-top: 0; }
-  .bullets.flow li { break-inside: avoid; page-break-inside: avoid; }
-  `;
-}
+  .info { border: .75pt solid ${LINE}; border-radius: 8pt; padding: 8.6pt 16.5pt 8.2pt; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+  .info ul { margin: 0; padding: 0; list-style: none; }
+  .info.two ul { columns: 2; column-gap: 20pt; }
+  .info.runs ul { columns: 1; }
+  .info li { position: relative; padding-left: 13.4pt; margin-bottom: 2.6pt; font-size: 7.9pt; line-height: 11.2pt; color: ${TEXT}; break-inside: avoid; }
+  .info li::before { content: ''; position: absolute; left: 1.2pt; top: 4.6pt; width: 4.4pt; height: 4.4pt; background: ${GOLD}; transform: rotate(45deg); }
+  .info li.warn { color: #B45309; font-weight: 700; }
+
+  .doc-h { margin: 8pt 0 2pt; font-size: 10pt; font-weight: 700; color: ${NAVY}; }
+  .doc-p { margin: 3.6pt 0; font-size: 8.8pt; line-height: 1.5; color: ${TEXT}; }
+  .doc-row:has(+ .doc-p) { break-after: avoid; }
+  .doc-row { display: grid; padding: 1.7pt 0; font-size: 8.6pt; color: ${TEXT}; overflow-wrap: anywhere; }
+  .doc-row > span:not(:last-child) { padding-right: 6pt; }
+`;
 
 function buildDocument(job, profiles, ctx, opts) {
   if (!job.request) fail('The job has no "request" section.');
@@ -1181,8 +1095,7 @@ function buildDocument(job, profiles, ctx, opts) {
   job.type = upper(job.type);
   const price = upper(job.request.price);
   if (!PRICE_MODES.includes(price)) fail('Price mode is missing or unknown: ask the user for HIDE, SOURCE or CUSTOM.');
-  const profile = resolveProfile(profiles, job.request, opts.sample);
-  const pal = profile.palette;
+  const profile = resolveProfile(profiles, job.request);
   const kind = job.type.startsWith('AIR') ? 'AIR' : job.type === 'HOTEL' ? 'HOTEL' : job.type === 'DOCUMENT' ? 'DOC' : 'PKG';
 
   const model = {};
@@ -1190,21 +1103,21 @@ function buildDocument(job, profiles, ctx, opts) {
   if (kind === 'HOTEL' || kind === 'PKG') model.hotels = prepareHotels(job, ctx);
   const statuses = [model.air?.status, ...(model.hotels ?? []).map((h) => h._status)].filter(Boolean);
   model.overall = statuses.find((s) => s.tone === 'red') ?? statuses.find((s) => !s.ok) ?? statuses.find((s) => s.unknown) ?? statuses[0] ?? { ok: true };
-  if (model.overall.unknown) ctx.warn('The source does not say whether the booking is confirmed: the status prints as "—".');
+  if (model.overall.unknown) ctx.warn('The source does not say whether the booking is confirmed: the copy does not say it either.');
   for (const s of statuses) if (!s.ok) ctx.warn(`Status is ${s.text}, not CONFIRMED: the copy carries a "NOT CONFIRMED" watermark.`);
   collectNotes(job, model, ctx);
 
   const sections = [];
-  if (model.air) sections.push(...journeySections(model, ctx, pal));
-  if (model.hotels) sections.push(...hotelSections(model, ctx, pal));
+  if (kind !== 'DOC') sections.push(heroStrip(kind, model, job, profile, ctx));
+  if (model.air) sections.push(...flightCards(model, job, ctx), passengerSection(model, ctx));
+  if (model.hotels) sections.push(...hotelSections(model, job, ctx));
   if (kind === 'DOC') sections.push(...documentSections(job, ctx, opts.terms, opts.names));
-  if (kind !== 'DOC' || price === 'CUSTOM') sections.push(fareSection(job, model, ctx));
-  sections.push(notesSection(ctx));
-  if (kind !== 'DOC') sections.push(infoSection(model, ctx, kind));
+  sections.push(fareSection(kind === 'DOC' && price === 'SOURCE' ? { ...job, request: { ...job.request, price: 'HIDE' } } : job, model, ctx));
+  sections.push(infoList('Special notes', ctx.notes));
+  if (kind !== 'DOC') sections.push(...infoSections(model, ctx, kind));
 
   // File name: <LASTNAME>_<PNR or ConfNo>_<AIR|HOTEL|PKG>_<travel date>.pdf
-  const firstGuests = list(model.hotels?.[0]?._rooms?.[0]?.guests);
-  const lead = model.air ? model.air.pax.find((p) => upper(p.type) === 'ADT') ?? model.air.pax[0] : firstGuests.find((g) => g?.lead) ?? firstGuests[0];
+  const lead = leadPerson(model);
   const leadLast = typeof lead === 'string' ? lead.split(/[\s/]+/)[0] : lead?.last;
   const ref = model.air ? model.air.pnrs[0] : model.hotels?.[0].confirmation_no;
   const start = model.air ? model.air.segs[0]._dep : model.hotels?.[0]._in;
@@ -1213,42 +1126,37 @@ function buildDocument(job, profiles, ctx, opts) {
   const today = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10); // the date in India
   const fileName = kind === 'DOC' ? `${clean(title).slice(0, 40)}_DOC_${fileDate(when(today, 'today'))}.pdf` : `${clean(leadLast)}_${clean(ref)}_${kind}_${start ? fileDate(start) : 'NODATE'}.pdf`;
 
-  const wmParts = [];
-  if (profile.sample) wmParts.push('SAMPLE');
-  if (!model.overall.ok) wmParts.push(`NOT CONFIRMED – ${model.overall.text}`);
-  const wm = wmParts.join(' – ');
+  const wm = model.overall.ok ? '' : `NOT CONFIRMED – ${model.overall.text}`;
   const wmSize = wm ? Math.min(64, Math.round(900 / wm.length)) : 0;
   const fonts = fontFaces();
-  const docTitle = { AIR: 'E-Ticket', HOTEL: 'Hotel Voucher', PKG: 'Travel Package', DOC: 'Travel Document' }[kind];
+  const docTitle = { AIR: 'Flight E-Ticket', HOTEL: 'Hotel Voucher', PKG: 'Travel Package', DOC: 'Travel Document' }[kind];
   const head = headerInner(profile, dataUri(profile.logoPath), docTitle);
-  const foot = footerInner(profile);
 
   const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${esc(fileName.replace(/\.pdf$/, ''))}</title>
-<style>${fonts.page}${css(pal)}</style></head><body>
-${wm ? `<div class="wm${model.overall.ok ? ' sample' : ''}" style="font-size:${wmSize}pt">${esc(wm)}</div>` : ''}
-<div class="measure" id="m-head">${head}</div><div class="measure" id="m-foot">${foot}</div>
-${kind !== 'DOC' ? bookingSummary(kind, model, job, ctx) : blank(job.request.customer) ? '' : `<div class="inner prepared"><span class="muted">Prepared for:</span> <b>${esc(job.request.customer)}</b></div>`}
+<style>${fonts.page}${CSS}</style></head><body>
+${wm ? `<div class="wm" style="font-size:${wmSize}pt">${esc(wm)}</div>` : ''}
 ${sections.join('\n')}
 </body></html>`;
 
   const codes = [];
+  if (!blank(job.request.booking_id)) codes.push({ label: 'Our booking ID', value: String(job.request.booking_id) });
   if (model.air) {
     model.air.pnrs.forEach((v) => codes.push({ label: 'Airline PNR', value: v }));
     model.air.pax.forEach((p) => list(p.eticket).forEach((t) => codes.push({ label: `Ticket no. (passenger ${p._n})`, value: String(t) })));
     model.air.segs.forEach((s) => !blank(s.flight) && codes.push({ label: 'Flight number', value: String(s.flight) }));
   }
-  (model.hotels ?? []).forEach((h) => !blank(h.confirmation_no) && String(h.confirmation_no).split(/,\s+/).forEach((value) => codes.push({ label: `Confirmation no. (${h._label})`, value })));
+  (model.hotels ?? []).forEach((h) => confirmations(h).forEach((value) => codes.push({ label: `Confirmation no. (${h._label})`, value })));
 
   return {
     html,
-    headerTemplate: templateFrame(fonts, head, `${TEMPLATE_PAD}mm ${MARGIN}mm 0`),
-    footerTemplate: templateFrame(fonts, foot, `0 ${MARGIN}mm ${TEMPLATE_PAD}mm`),
+    headerTemplate: templateFrame(fonts, head),
+    footerTemplate: (pages) => templateFrame(fonts, footerInner(profile, pages)),
     fileName,
     codes,
     kind,
     model,
     profile,
-    visibleText: `${html.replace(/<style[\s\S]*?<\/style>/g, ' ')} ${head} ${foot}`,
+    visibleText: `${html.replace(/<style[\s\S]*?<\/style>/g, ' ')} ${head} ${footerInner(profile, false)}`,
   };
 }
 
@@ -1389,9 +1297,9 @@ function devtoolsUrl(child, ms = 30000) {
       clearTimeout(timer);
       reject(e);
     });
-    child.once('exit', (code) => {
+    child.once('exit', (status) => {
       clearTimeout(timer);
-      reject(new Error(`The browser exited early (code ${code}).\n${log.slice(-800)}`));
+      reject(new Error(`The browser exited early (code ${status}).\n${log.slice(-800)}`));
     });
   });
 }
@@ -1465,42 +1373,40 @@ async function printPdf(doc, outFile) {
 
     // Measure at the printed body width. The width is set on the page, not with
     // Emulation.setDeviceMetricsOverride: clearing that override before printing makes Chromium
-    // draw the header and footer templates in system fonts instead of their embedded Inter.
+    // draw the header and footer templates in system fonts instead of their embedded fonts.
     const bodyWidthPx = Math.round((PAGE_W - 2 * MARGIN) * PX_PER_MM);
-    const m = await evaluate(send, `document.fonts.ready.then(() => {
+    const usable = PAGE_H - MARGIN_TOP - MARGIN_BOTTOM;
+    const m = await evaluate(send, `Promise.all(["12pt 'Tinos Doc'", "bold 12pt 'Tinos Doc'"].map((f) => document.fonts.load(f))).then(() => document.fonts.ready).then(() => {
       document.documentElement.style.width = '${bodyWidthPx}px';
-      const mm = (el) => el.getBoundingClientRect().height / ${PX_PER_MM};
-      return { head: mm(document.getElementById('m-head')), foot: mm(document.getElementById('m-foot')), fonts: [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family) };
-    })`);
-    const marginTop = MARGIN + m.head + GAP_BELOW_HEADER;
-    const marginBottom = MARGIN + m.foot + GAP_ABOVE_FOOTER;
-    const usable = PAGE_H - marginTop - marginBottom;
-    const tall = await evaluate(send, `(() => {
-      document.querySelectorAll('.measure').forEach((n) => n.remove());
       const tall = [...document.querySelectorAll('.keep')]
         .map((el) => ({ h: el.getBoundingClientRect().height / ${PX_PER_MM}, text: el.innerText.trim().slice(0, 60).replace(/\\s+/g, ' ') }))
         .filter((b) => b.h > ${usable.toFixed(2)});
       document.documentElement.style.width = '';
-      return tall;
-    })()`);
+      return { tall, fonts: [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family) };
+    })`);
 
     const inch = (mmv) => mmv / 25.4;
-    const { data } = await send('Page.printToPDF', {
-      printBackground: true,
-      displayHeaderFooter: true,
-      headerTemplate: doc.headerTemplate,
-      footerTemplate: doc.footerTemplate,
-      paperWidth: inch(PAGE_W),
-      paperHeight: inch(PAGE_H),
-      marginTop: inch(marginTop),
-      marginBottom: inch(marginBottom),
-      marginLeft: inch(MARGIN),
-      marginRight: inch(MARGIN),
-      preferCSSPageSize: false,
-      scale: 1,
-    });
-    const written = writeOutput(outFile, Buffer.from(data, 'base64'));
-    return { file: written, fonts: m.fonts, tall, html: htmlPath, tmp, margins: { top: marginTop, bottom: marginBottom } };
+    const print = async (numbered) => {
+      const { data } = await send('Page.printToPDF', {
+        printBackground: true,
+        displayHeaderFooter: true,
+        headerTemplate: doc.headerTemplate,
+        footerTemplate: doc.footerTemplate(numbered),
+        paperWidth: inch(PAGE_W),
+        paperHeight: inch(PAGE_H),
+        marginTop: inch(MARGIN_TOP),
+        marginBottom: inch(MARGIN_BOTTOM),
+        marginLeft: inch(MARGIN),
+        marginRight: inch(MARGIN),
+        preferCSSPageSize: false,
+        scale: 1,
+      });
+      return Buffer.from(data, 'base64');
+    };
+    // Only a copy of several pages carries page numbers: the format has none on its single page.
+    let pdf = await print(false);
+    if (pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)?.length > 1) pdf = await print(true);
+    return { file: writeOutput(outFile, pdf), fonts: m.fonts, tall: m.tall, html: htmlPath, tmp };
   } finally {
     try {
       await cdp?.send('Browser.close');
@@ -1571,12 +1477,12 @@ function reportData(job, doc, ctx, printed, verified) {
     checks.push(
       { label: 'Codes found verbatim in the PDF text', ok: !lost.length, text: `${found}/${verified.codes.length}${lost.length ? ` MISSING: ${lost.join(', ')}` : ''}` },
       { label: 'Blocklist in PDF text', ok: !verified.blocked_hits.length, text: verified.blocked_hits.length ? `FOUND ${verified.blocked_hits.join(', ')}` : 'clean' },
-      { label: '"Page X of Y" on every page', ok: Boolean(verified.page_numbers_ok), text: verified.page_numbers_ok ? 'yes' : 'NO' },
+      { label: '"Page X of Y" on every page of a longer copy', ok: Boolean(verified.page_numbers_ok), text: !verified.page_numbers_ok ? 'NO' : verified.pages > 1 ? 'yes' : 'one page, no number' },
       { label: 'Text extracts cleanly (no private-use glyphs)', ok: !verified.pua_chars.length, text: verified.pua_chars.length ? `NO ${verified.pua_chars.join(' ')}` : 'yes' },
     );
     // Only the bundled fonts look the same on every computer and on the server.
     const fonts = list(verified.fonts);
-    const other = fonts.filter((f) => !/^(Inter|RobotoMono)\b/.test(f));
+    const other = fonts.filter((f) => !/^(Arimo|Tinos|ArchivoBlack)\b/.test(f));
     checks.push({ label: 'Fonts in the PDF', ok: !other.length, text: other.length ? `NOT BUNDLED: ${other.join(', ')} (all: ${fonts.join(', ')})` : fonts.join(', ') });
     if (verified.previews?.length) checks.push({ label: 'Previews', ok: null, text: verified.previews.join(', ') });
   }
@@ -1587,7 +1493,7 @@ function reportData(job, doc, ctx, printed, verified) {
     pages: verified.pages ?? null,
     previews: verified.previews ?? [],
     detectedType: rep.detected_type ?? job.type,
-    profile: { key: doc.profile.key, name: doc.profile.name, logo: doc.profile.logoKey, sample: doc.profile.sample, gaps: doc.profile.gaps.map((f) => PROFILE_TEXT[f]) },
+    profile: { key: doc.profile.key, name: doc.profile.name, logo: doc.profile.logoKey },
     price: upper(job.request.price),
     counts,
     missing: [...ctx.missing.entries()].map(([f, at]) => (!at.length ? f : at.length > 4 ? `${f} (${at.length} places: ${at.slice(0, 3).join('; ')}; ...)` : `${f} (${at.join('; ')})`)),
@@ -1604,7 +1510,7 @@ function formatReport(r) {
   out.push(`REPORT: ${r.file}${r.pages ? ` (${r.pages} page${r.pages > 1 ? 's' : ''})` : ''}`);
   out.push(`Saved to: ${r.saved}`);
   out.push(`- Document type detected: ${r.detectedType}`);
-  out.push(`- Company profile: ${r.profile.key} (${r.profile.name}), logo ${r.profile.logo}; price mode ${r.price}${r.profile.sample ? `; SAMPLE (profile gaps: ${r.profile.gaps.join(', ') || 'none'})` : ''}`);
+  out.push(`- Company profile: ${r.profile.key} (${r.profile.name}), logo ${r.profile.logo}; price mode ${r.price}`);
   out.push(`- Counts: ${r.counts.join(', ')}`);
   out.push(`- Fields shown as "—": ${r.missing.length ? '' : 'none'}`);
   bullets(r.missing);
@@ -1624,18 +1530,17 @@ function formatReport(r) {
 // ---------------------------------------------------------------- main
 
 function parseArgs(argv) {
-  const args = { job: null, out: path.join(ROOT, 'output'), keepHtml: false, verify: true, sample: false, logo: null };
+  const args = { job: null, out: path.join(ROOT, 'output'), keepHtml: false, verify: true, logo: null };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--out') args.out = path.resolve(argv[++i]);
     else if (a === '--logo') args.logo = argv[++i];
     else if (a === '--keep-html') args.keepHtml = true;
     else if (a === '--no-verify') args.verify = false;
-    else if (a === '--sample') args.sample = true;
     else if (!a.startsWith('--') && !args.job) args.job = path.resolve(a);
     else fail(`Unknown argument: ${a}`);
   }
-  if (!args.job) fail('Usage: node render.mjs <job.json> [--sample] [--logo <key>] [--out <dir>] [--keep-html] [--no-verify]');
+  if (!args.job) fail('Usage: node render.mjs <job.json> [--logo <key>] [--out <dir>] [--keep-html] [--no-verify]');
   return args;
 }
 
@@ -1644,13 +1549,13 @@ function parseArgs(argv) {
  * (app/server.mjs) both use it. Throws JobError when the copy must not be built (STOPPED).
  * Returns the saved file, the REPORT as data and as text, and ok = false when verification failed.
  */
-export async function renderJob(job, { out = path.join(ROOT, 'output'), sample = false, verify = true, keepHtml = false, logo = null, profiles = null, verifier = null } = {}) {
+export async function renderJob(job, { out = path.join(ROOT, 'output'), verify = true, keepHtml = false, logo = null, profiles = null, verifier = null } = {}) {
   if (logo && job.request) job.request.logo = logo;
   profiles ??= loadProfiles();
   const firewall = readJson(path.join(ROOT, 'config', 'firewall.json'), 'firewall');
   const ctx = new Ctx();
   const terms = blockedTerms(firewall, job);
-  const doc = buildDocument(job, profiles, ctx, { sample, terms, names: [...list(firewall.supplier_names), ...list(job._firewall).filter((t) => /^[A-Za-z .-]+$/.test(t))].map(String) });
+  const doc = buildDocument(job, profiles, ctx, { terms, names: [...list(firewall.supplier_names), ...list(job._firewall).filter((t) => /^[A-Za-z .-]+$/.test(t))].map(String) });
   firewallCheck(doc, terms);
   doc.firewallTerms = terms.length;
 
@@ -1664,7 +1569,7 @@ export async function renderJob(job, { out = path.join(ROOT, 'output'), sample =
   // The web version checks the PDF in JavaScript (web/server/verify.mjs); the PC uses tools/verify.py.
   const verified = !verify ? { skipped: 'Verification skipped (--no-verify).' } : verifier ? await verifier(printed.file, doc, terms) : verifyPdf(printed.file, doc, terms);
   const data = reportData(job, doc, ctx, printed, verified);
-  return { file: printed.file, report: data, text: formatReport(data), sample: doc.profile.sample, ok: verified.skipped ? null : Boolean(verified.ok) };
+  return { file: printed.file, report: data, text: formatReport(data), ok: verified.skipped ? null : Boolean(verified.ok) };
 }
 
 /** config/profiles.json, the company profile(s). */
@@ -1672,14 +1577,14 @@ export function loadProfiles() {
   return readJson(path.join(ROOT, 'config', 'profiles.json'), 'profiles');
 }
 
-/** Which details of a company profile are still unfilled, and its logos, for the window. */
+/** The company's name and logos, for the page. */
 export function companyStatus(key, profiles = null) {
   profiles ??= loadProfiles();
   const keys = Object.keys(profiles).filter((k) => !k.startsWith('_'));
   const p = profiles[key ?? keys[0]];
   if (!p) fail(`No company profile "${key}" in config/profiles.json.`);
   const logos = Object.entries(p.logos ?? {}).map(([k, v]) => ({ key: k, file: typeof v === 'string' ? v : v?.file, label: typeof v === 'string' ? null : v?.label ?? null }));
-  return { key: key ?? keys[0], name: p.name, gaps: Object.keys(PROFILE_TEXT).filter((f) => unfilled(p[f])).map((f) => ({ field: f, label: PROFILE_TEXT[f] })), logos, defaultLogo: p.default_logo ?? logos[0]?.key };
+  return { key: key ?? keys[0], name: p.name, logos, defaultLogo: p.default_logo ?? logos[0]?.key };
 }
 
 export { JobError, ROOT, PROFILE_TEXT, findPython, findBrowser };
@@ -1687,7 +1592,7 @@ export { JobError, ROOT, PROFILE_TEXT, findPython, findBrowser };
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const job = readJson(args.job, 'job');
-  const result = await renderJob(job, { out: args.out, sample: args.sample, verify: args.verify, keepHtml: args.keepHtml, logo: args.logo });
+  const result = await renderJob(job, { out: args.out, verify: args.verify, keepHtml: args.keepHtml, logo: args.logo });
   console.log(result.text);
   if (result.ok === false) {
     console.error('\nVERIFY FAILED: do not send this copy until the problems above are fixed.');

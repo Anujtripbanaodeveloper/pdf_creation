@@ -1,22 +1,21 @@
 {
   "_help": [
-    "The company's terms and conditions, printed under Important Information on every copy, word for word (flights: user, 16 Dec 2026; hotels: drafted by Claude and approved by the user, 16 Dec 2026).",
+    "The company's terms and conditions, printed under Important Information on every copy, word for word (domestic flights: the user's own format, 23 Dec 2026; international: user, 16 Dec 2026; hotels: drafted by Claude and approved by the user, 16 Dec 2026).",
     "air_domestic prints when every airport is in India; air_international when any airport is outside India. The job's air.international decides; when it is missing, the airport codes decide.",
     "The ticket's own fare rules (refund, cancellation, date change) still print after the flight terms, exactly as the source states them.",
     "hotel prints once on hotel vouchers and packages; each hotel's own check-in times, cancellation policy and rules follow it.",
     "The website reads this file from its bundle: redeploy after a change."
   ],
   "air_domestic": [
-    "Please verify passenger name, travel date, flight number and route immediately after receiving the ticket.",
-    "Carry a valid original government-approved photo ID during travel.",
-    "Report at the airport at least 2 hours before departure.",
-    "Web check-in is subject to airline policies and availability.",
+    "Carry a valid, original, government-approved photo ID while travelling.",
+    "Reach the airport at least 2 hours before departure.",
+    "Web check-in is subject to airline policy and availability.",
     "Check-in and cabin baggage allowances are as mentioned on the ticket.",
-    "Seat selection, meals and additional baggage may be chargeable.",
-    "Cancellation and date changes are subject to airline fare rules and applicable penalties.",
-    "No-show bookings may be non-refundable as per airline rules.",
-    "Flight timings and schedules are subject to change by the airline. Check flight status before departure.",
-    "Refunds, wherever applicable, are subject to airline/supplier confirmation and processing timelines."
+    "Seat selection, meals and extra baggage may be chargeable.",
+    "Cancellations and date changes are subject to the airline’s fare rules and penalties.",
+    "Power banks and portable mobile chargers are allowed only in hand baggage, not in checked-in baggage.",
+    "We are not responsible for any delay or cancellation of a flight by the airline for any reason, or for any missed connecting flight caused by such a delay.",
+    "If you need to cancel 24 hours prior to departure or later, please cancel directly through the airline’s call centre. Refunds will be processed as per the fare rules of your booking."
   ],
   "air_international": [
     "Please verify passenger name, passport details, travel date, flight number and route immediately after receiving the ticket.",

@@ -35,10 +35,7 @@ function panelForm(title, fields, buttonText, send, { hint = null, fixed = false
 
 // ---------------------------------------------------------------- company details
 
-const COMPANY = [
-  ['name', 'Company name', 6], ['phone', 'Phone / WhatsApp', 6], ['address', 'Address', 12], ['email', 'Email', 6],
-  ['website', 'Website', 6], ['gstin', 'GSTIN', 6], ['emergency', '24x7 emergency number', 6], ['footer_note', 'Footer note', 12],
-];
+const COMPANY = [['name', 'Company name', 12], ['phone', 'Phone / WhatsApp', 6], ['website', 'Website', 6]];
 
 export function openSettings() {
   const { details } = state.status.company;
@@ -47,7 +44,7 @@ export function openSettings() {
     setStatus(await api('/api/company', values));
     closePanel();
     toast('Company details saved.');
-  }, { hint: 'Printed at the top and bottom of every copy. Copies are marked SAMPLE until every field is filled in.' });
+  }, { hint: 'Optional. Printed at the foot of BookNtravel copies; an empty one is left out. MagicFares copies have their own.' });
 }
 
 // ---------------------------------------------------------------- signing in

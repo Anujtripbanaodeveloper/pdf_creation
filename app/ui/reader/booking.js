@@ -63,7 +63,7 @@ const FARE_LINES = [
 const TOTAL = /^(?:grand\s+total|total(?:\s+(?:price|fare|amount|cost|paid))*(?:\s*\([^)]*\))?|(?:paid\s+)?amount(?:\s+paid)?)\s*:?\s*(?=$|₹|INR|Rs|[A-Z]{3}\s?\d|\d)/i;
 const MONEY = /^\W{0,3}(?:[A-Z]{2,3}\.?\s?)?\W{0,2}\d/i;
 
-/** The gross fare, for "From ticket" as the price. Its lines only when they add up to the total. */
+/** The gross fare, for "With price". Its lines only when they add up to the total. */
 export function readFare(rows) {
   let total = null;
   for (const place of labelled(rows, TOTAL, { under: 1 })) {

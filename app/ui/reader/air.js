@@ -2,6 +2,7 @@
 import { AIRLINES } from './airlines.js';
 import { AIRPORTS } from './airports.js';
 import { cellAt, cellText, confAt, findValues, paragraphs, squash, tablesIn, uniq, xAt } from './layout.js';
+import { readOwn } from './own.js';
 import { readReceipt } from './receipt.js';
 import { HARD, LOW, addDays, airportsIn, baggageIn, datesIn, flightsIn, isoOf, nameKey, namesIn, passengerType, pnrIn, ticketIn, timesIn, weekdayFits, withYear } from './values.js';
 
@@ -26,7 +27,8 @@ function notTheFlights(rows, ri, x) {
 function tokensOf(rows) {
   return rows.map((row, k) => {
     const place = (m) => ({ ...m, k, cell: cellAt(row, m.index), x: xAt(row, m.index), y: row.cy, conf: confAt(row, m.index, m.index + (m.length ?? 3)) });
-    const own = (t) => !notTheFlights(rows, k, t.x);
+    // "Booked on Tue, 22 Dec 2026, 14:48" is not when it flies.
+    const own = (t) => !notTheFlights(rows, k, t.x) && !/\b(?:booked|issued)(?:\s+(?:on|date))?\W[^\n]{0,28}$/i.test(row.text.slice(0, t.index));
     return { codes: airportsIn(row.text).map(place), times: timesIn(row.text).map(place).filter(own), dates: datesIn(row.text).map((date) => ({ ...place({ index: date.index, length: date.length }), date })).filter(own) };
   });
 }
@@ -478,7 +480,7 @@ function fareRules(rows) {
 /** The air part of the booking, or null when the document has no flight. mark(path, note) flags doubts. */
 export function readAir(rows, ref, mark) {
   const text = rows.map((r) => r.text).join('\n');
-  const receipt = readReceipt(rows);
+  const receipt = readOwn(rows) ?? readReceipt(rows);
   let flights = receipt?.flights ?? gdsFlights(rows, ref);
   if (!flights.length) {
     const tokens = tokensOf(rows);
@@ -501,7 +503,7 @@ export function readAir(rows, ref, mark) {
   if (cabin) for (const s of segments) s.cabin = cabin;
 
   const locator = /^\s*RP\/.*\s([A-Z0-9]{6})\s*$/m.exec(text)?.[1]; // the header line of a GDS booking
-  const pnrs = surestCodes([...(locator ? [{ value: locator, conf: 100 }] : []), ...findValues(rows, PNR, pnrIn)]);
+  const pnrs = receipt?.pnr ? [{ value: receipt.pnr, conf: 100 }] : surestCodes([...(locator ? [{ value: locator, conf: 100 }] : []), ...findValues(rows, PNR, pnrIn)]);
   const codes = pnrs.map((p) => p.value);
   const tickets = uniq(passengers.flatMap((p) => p.person.eticket ?? []));
   if (!codes.length && tickets.length === 1 && /^[A-Z0-9]{6}$/.test(tickets[0])) {
@@ -532,7 +534,7 @@ export function readAir(rows, ref, mark) {
       international: null,
       passengers: passengers.map((p) => p.person),
       journeys,
-      rules: { refundable: refundableIn(rows), ...fareRules(rows) },
+      rules: { refundable: receipt?.refundable ?? refundableIn(rows), ...fareRules(rows) },
       info: [],
     },
   };

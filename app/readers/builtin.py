@@ -4,7 +4,7 @@
 
 Prints {"text": "...", "job": {...}} when a reader knows the layout, or {"text": "...", "job": null,
 "pages": [...]} with every word and its place, for the general reader in the page (app/ui/reader/).
-A scan has no text: its pages come as pictures, under "images", for text recognition in the page.
+"barcodes" holds the airline's barcodes, as pictures. A scan has no text: its pages come as pictures, under "images", for text recognition in the page.
 
 Each reader knows one layout from real samples and refuses anything unexpected; the general reader
 then reads the file. To add a layout: write a module with NAME, detect(text) and
@@ -22,6 +22,7 @@ import sys
 
 import pypdfium2
 import pypdfium2.raw as raw
+from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I leaves the script's folder off sys.path
 
@@ -118,6 +119,53 @@ def page_images(path, max_pages=MAX_SCAN_PAGES, width=1600):
     return out
 
 
+MAX_BARCODES = 9
+
+
+def is_barcode(img):
+    """True for a boarding-pass barcode (PDF417) in a grey picture: black and white, wide, solid bars down the left edge."""
+    w, h = img.size
+    if w < 80 or h < 15 or not 1.6 <= w / h <= 7:
+        return False
+    px = img.tobytes()
+    dark = sum(v < 80 for v in px)
+    if dark + sum(v > 175 for v in px) < 0.7 * len(px) or not 0.35 < dark / len(px) < 0.6:
+        return False
+    bar = max(sum(px[y * w + x] < 110 for y in range(h)) for x in range(max(2, w // 12)))
+    row = px[h // 2 * w : h // 2 * w + w]
+    changes = sum((a < 128) != (b < 128) for a, b in zip(row, row[1:]))
+    return bar > 0.8 * h and changes >= 32
+
+
+def barcodes(path, max_pages=MAX_SCAN_PAGES):
+    """The airline's barcodes in the file as PNG data URLs, top to bottom. The page puts them beside the
+    passengers when there is exactly one for each."""
+    doc = pypdfium2.PdfDocument(path)
+    found = []
+    try:
+        for i in range(min(len(doc), max_pages)):
+            for obj in doc[i].get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=6):
+                left, _, _, top = obj.get_bounds()
+                try:
+                    # Rendered, because some files keep the bars in the picture's transparency.
+                    img = obj.get_bitmap(render=True).to_pil().convert("RGBA")
+                    img = Image.alpha_composite(Image.new("RGBA", img.size, "white"), img).convert("L")
+                    if is_barcode(img):
+                        found.append((i, -round(top), left, img))
+                except (pypdfium2.PdfiumError, ValueError):
+                    continue
+    finally:
+        doc.close()
+    if len(found) > MAX_BARCODES:
+        return []
+    out = []
+    for *_, img in sorted(found, key=lambda f: f[:3]):
+        buf = io.BytesIO()
+        img.save(buf, "PNG", optimize=True)
+        out.append("data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii"))
+    return out
+
+
 def known_job(path, text, logos_dir=None, inline_logos=False):
     """The booking from the first reader that knows the file, else None."""
     for reader in READERS:
@@ -141,7 +189,8 @@ def read_pdf(path, logos_dir=None, inline_logos=False):
     if len(text.strip()) < 20:
         return {"text": "", "job": None, "images": page_images(path)}
     job = known_job(path, text, logos_dir, inline_logos)
-    return {"text": text, "job": job} if job else {"text": text, "job": None, "pages": pdf_layout(path)}
+    answer = {"text": text, "job": job, "barcodes": barcodes(path)}
+    return answer if job else {**answer, "pages": pdf_layout(path)}
 
 
 def main():

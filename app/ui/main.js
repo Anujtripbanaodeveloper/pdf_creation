@@ -2,7 +2,7 @@
  * The Customer Copy page, for the PC window and the website: 1 paste the ticket, 2 check the
  * booking it was read into, 3 choose the logo and price and make the copy.
  */
-import { after, drawMenu, openPassword, openSettings, openSignIn } from './account.js';
+import { after, drawMenu, openPassword, openSignIn } from './account.js';
 import { api, keepAwake, on, VERSION, warmUp, WEB } from './api.js';
 import { $, $$, ask, button, choose, closePanel, el, fill, note, openPanel, toast } from './dom.js';
 import { drawForm, goToFirst, missing, openForm, setKind, wireForm } from './form.js';
@@ -299,7 +299,6 @@ function connect() {
       show(2);
       goToFirst();
     },
-    settings: openSettings,
     history: () => {
       forget();
       show('history');

@@ -248,7 +248,7 @@ function hotelCard(job, hotel, i) {
 function fareCard(fare) {
   const at = ['source_price'];
   return el('section', { class: 'card' }, more('Fare on the ticket', 'fare',
-    el('p', { class: 'hint' }, 'Printed only when you choose “From ticket” as the price.'),
+    el('p', { class: 'hint' }, 'Printed only when you choose “With price”.'),
     (fare.lines ?? []).map((_, i) => el('div', { class: 'row' }, grid(
       field('Line', [...at, 'lines', i, 'label'], { w: 8, bare: true }), field('Amount', [...at, 'lines', i, 'amount'], { w: 4, kind: 'number', bare: true }),
     ), removeButton('line', [...at, 'lines', i]))),

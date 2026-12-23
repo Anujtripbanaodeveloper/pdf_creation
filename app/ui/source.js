@@ -45,10 +45,18 @@ async function readItem(item) {
     const pdf = await api('/api/pdf', item.file);
     item.source = pdf.text;
     item.known = pdf.job ?? null;
+    item.barcodes = pdf.barcodes ?? [];
     item.pages = pdf.pages ?? [];
     // A scanned PDF has no text: its pages come back as pictures.
     for (const url of pdf.images ?? []) item.pages.push(await recognise(blobOf(url)));
   }
+}
+
+/** The airline's barcodes in a PDF, one for each passenger in the ticket's order. Any other number: none is used. */
+function addBarcodes(job, items) {
+  const barcodes = items.flatMap((i) => i.barcodes ?? []);
+  const passengers = job?.air?.passengers ?? [];
+  if (passengers.length && barcodes.length === passengers.length) passengers.forEach((p, i) => { p.barcode = barcodes[i]; });
 }
 
 /** items → { job, marks, text }. text: what the supplier's own file says, to check typed codes against (null for pictures). */
@@ -57,11 +65,15 @@ export async function readItems(items, { suppliers, onProgress = () => {} }) {
     onProgress(items.length > 1 ? `Reading ${i + 1} of ${items.length}…` : 'Reading…');
     await readItem(item);
   }
-  if (items.length === 1 && items[0].known) return { job: items[0].known, marks: {}, text: items[0].source };
+  if (items.length === 1 && items[0].known) {
+    addBarcodes(items[0].known, items);
+    return { job: items[0].known, marks: {}, text: items[0].source };
+  }
   const { read } = await import('./reader/index.js');
   const source = items.some((i) => i.kind === 'image') ? 'image' : items.some((i) => i.kind === 'pdf') ? 'pdf' : 'text';
   const input = { pages: items.flatMap((i) => i.pages ?? []), text: items.map((i) => i.text ?? '').join('\n\n') };
   const result = read(input, { supplierNames: suppliers, source });
+  addBarcodes(result.job, items);
   const exact = items.every((i) => i.kind !== 'image' && !(i.pages ?? []).some((p) => p.ocr));
   return { ...result, text: exact ? result.text : null };
 }

@@ -5,9 +5,9 @@
 spec.json: {"codes": [{"label": "...", "value": "..."}], "blocked": ["term", ...]}
 
 Checks that every code (PNR, ticket and confirmation numbers, flight numbers) is in the PDF text
-exactly as written, that no blocked supplier term is, that every page says "Page X of Y", and
+exactly as written, that no blocked supplier term is, that every page of a longer copy says "Page X of Y", and
 that the text has no private-use characters (which would break copy and paste). Lists the fonts
-the text uses (render.mjs reports any that are not the bundled Inter and Roboto Mono). Saves one
+the text uses (render.mjs reports any that are not bundled in assets/fonts). Saves one
 PNG preview per page. render.mjs runs this after every print.
 """
 
@@ -33,7 +33,7 @@ def page_texts(pdf_path):
             # italic drawn from an upright font is only slanted (c != 0) and stays.
             upright = page.filter(lambda o: o.get("object_type") != "char" or abs(o["matrix"][1]) < 1e-6)
             texts.append(upright.extract_text() or "")
-            # "ABCDEF+Inter-Regular" -> "Inter-Regular"
+            # "ABCDEF+Arimo-Regular" -> "Arimo-Regular"
             fonts.update(ch["fontname"].split("+")[-1] for ch in page.chars if ch["text"].strip())
     return texts, sorted(fonts)
 
@@ -87,7 +87,7 @@ def main():
     result["blocked_hits"] = [t for t in spec.get("blocked", []) if t.strip() and blocked_hit(t, flat)]
     n = len(texts)
     for i, t in enumerate(texts, 1):
-        if f"Page {i} of {n}" not in re.sub(r"\s+", " ", t):
+        if n > 1 and f"Page {i} of {n}" not in re.sub(r"\s+", " ", t):
             result["page_numbers_ok"] = False
     result["pua_chars"] = sorted({"U+%04X" % ord(ch) for ch in full if 0xE000 <= ord(ch) <= 0xF8FF})
     if args.previews:

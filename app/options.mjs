@@ -1,6 +1,7 @@
 /**
  * What the PC window (app/server.mjs) and the website (api/) share: how long things are kept, what the
- * page needs to know, and the choices of step 3 (logo, price, Prepared for, notes) as the job's
+ * page needs to know, and the choices of step 3 (logo, booking date, price, booking ID,
+ * booking contact, notes) as the job's
  * `request`. A copy comes out the same from either.
  */
 import fs from 'node:fs';
@@ -34,6 +35,8 @@ const amountOf = (typed) => {
   return s === '' ? null : Number(s);
 };
 
+const line = (typed, max) => String(typed ?? '').replace(/\s+/g, ' ').trim().slice(0, max) || null;
+
 /** options: what the page sent; company: companyStatus() of render.mjs. */
 export function buildRequest(options, company, job) {
   const o = options ?? {};
@@ -41,7 +44,7 @@ export function buildRequest(options, company, job) {
   if (!['HIDE', 'SOURCE', 'CUSTOM'].includes(price)) throw new OptionsError('Choose how to show the price.');
   const logo = company.logos.some((l) => l.key === o.logo) ? o.logo : company.defaultLogo;
   const notes = String(o.notes ?? '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean).slice(0, 20).map((x) => x.slice(0, 500));
-  const request = { company: company.key, logo, price, customer: String(o.customer ?? '').trim().slice(0, 200) || null, notes };
+  const request = { company: company.key, logo, price, show_booking_date: o.bookingDate !== 'HIDE', booking_id: line(o.bookingId, 40), customer: line(o.customer, 200), notes };
   if (price === 'CUSTOM') {
     const [amount, gst] = [amountOf(o.amount), amountOf(o.gst)];
     if (!(amount > 0) || amount > 1e9) throw new OptionsError('Type the amount the customer pays.');

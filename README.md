@@ -26,7 +26,7 @@ There are three ways to use it:
    No paid or outside service reads the tickets.
 2. **Check.** The filled-in form stands beside the ticket. Red fields are needed, yellow ones are worth
    a look, and everything can be changed. A booking can also be typed in by hand.
-3. **Make the copy.** Choose the logo and the price. `render.mjs` builds the copy and prints it with
+3. **Make the copy.** Choose the logo, with or without the booking date, and the price. `render.mjs` builds the copy and prints it with
    Edge or Chrome. It then checks the PDF:
    - no supplier term appears in it;
    - every code is printed word for word;
@@ -57,15 +57,14 @@ pip install pdfplumber pypdfium2 pypdf pillow
 powershell -ExecutionPolicy Bypass -File app/install-shortcut.ps1   # desktop shortcut
 ```
 
-Then fill in the company details: in the menu (☰) under **Company details**, or in
-`config/profiles.json`. Until they are filled in, copies are watermarked **SAMPLE** and must not
-be given to customers.
+The company's phone and website are optional: in the menu (☰) under **Company details**, or in
+`config/profiles.json`. An empty one is left out of the copy.
 
 ## Commands
 
 ```
 npm start                                              # the window (node app/server.mjs --open)
-node render.mjs <job.json> [--sample] [--logo A_LOGO_2] [--out <dir>]
+node render.mjs <job.json> [--logo A_LOGO_2] [--out <dir>]
 python -I tools/extract.py <file.pdf | image> --out work/<name>     # text, page images, embedded images
 python -I app/readers/builtin.py <file.pdf>            # what the server reads from a PDF
 npm run lint                                           # ESLint: keep it clean
@@ -73,15 +72,15 @@ npm run lint                                           # ESLint: keep it clean
 
 `render.mjs` exit codes:
 - **0**: done.
-- **2**: stopped, and no PDF was written. The cause is one of: company details not filled in, price mode missing, unknown document type, or a supplier term that would have printed.
+- **2**: stopped, and no PDF was written. The cause is one of: price mode missing, unknown document type, or a supplier term that would have printed.
 - **3**: the PDF failed its checks.
 - **1**: crash.
 
 Try it with the made-up bookings in `samples/`:
 
 ```
-node render.mjs samples/demo_package.json --sample --out output/samples
-node render.mjs samples/demo_hotel_onhold.json --sample --out output/samples
+node render.mjs samples/demo_package.json --out output/samples
+node render.mjs samples/demo_hotel_onhold.json --out output/samples
 ```
 
 ## The website
@@ -136,7 +135,7 @@ http://localhost:4400.
 | `app/` | The window (`server.mjs`), the page (`ui/`, with the ticket reader in `ui/reader/`), PDF readers in Python (`readers/`) |
 | `api/`, `web/` | The website: Vercel functions, server code, build, admin and dev tools |
 | `config/` | Company profile (`profiles.json`), terms and conditions (`terms.json`), supplier blocklist (`firewall.json`) |
-| `logos/`, `assets/` | Company logos, airline logos, the bundled fonts (Inter, Roboto Mono; OFL) |
+| `logos/`, `assets/` | Company logos, airline logos, the bundled fonts (Arimo, Tinos, Archivo Black; OFL) |
 | `tools/` | `extract.py` (read a source document) and `verify.py` (check a finished PDF) |
 | `samples/` | Made-up example jobs |
 | `MASTER_PROMPT.md` | The rules every copy follows |

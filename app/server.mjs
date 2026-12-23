@@ -39,7 +39,7 @@ const TOKEN = crypto.randomBytes(24).toString('hex');
 const IDLE_MS = 2 * 60 * 1000;
 const MAX_PDF = 30 * 1024 * 1024;
 const MAX_JSON = 2 * 1024 * 1024;
-const PLACEHOLDER = { address: 'ADDRESS', phone: 'PHONE', email: 'EMAIL', website: 'WEBSITE', gstin: 'GSTIN', emergency: 'EMERGENCY' };
+const PLACEHOLDER = { phone: 'PHONE', website: 'WEBSITE' };
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -156,10 +156,10 @@ async function makeCopy({ job, request }) {
   const problems = problemsIn(job);
   if (problems.length) throw new UserError(problems.map((p) => p.text).join(' '));
   const company = companyStatus();
-  const result = await inTurn(() => renderJob({ ...job, request: buildRequest(request, company, job) }, { sample: company.gaps.length > 0, verifier: verifyPdfJs }));
+  const result = await inTurn(() => renderJob({ ...job, request: buildRequest(request, company, job) }, { verifier: verifyPdfJs }));
   const name = path.basename(result.file);
   log('copy made', result.ok === false ? 'VERIFY FAILED' : 'ok');
-  return { name, pdf: `/files/${encodeURIComponent(name)}?t=${TOKEN}&v=${Date.now()}`, report: result.report, ok: result.ok, sample: result.sample };
+  return { name, pdf: `/files/${encodeURIComponent(name)}?t=${TOKEN}&v=${Date.now()}`, report: result.report, ok: result.ok };
 }
 
 function openFile({ name, how }) {

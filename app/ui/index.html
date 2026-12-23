@@ -89,10 +89,17 @@
             <div class="tiles" id="logos"></div>
           </fieldset>
           <fieldset>
+            <legend>Booking date</legend>
+            <div class="choice wide">
+              <label><input type="radio" name="bookingDate" value="SHOW" checked><span>With booking date</span></label>
+              <label><input type="radio" name="bookingDate" value="HIDE"><span>Without</span></label>
+            </div>
+          </fieldset>
+          <fieldset>
             <legend>Price</legend>
             <div class="choice wide">
-              <label><input type="radio" name="price" value="HIDE" checked><span>Hide</span></label>
-              <label><input type="radio" name="price" value="SOURCE"><span>From ticket</span></label>
+              <label><input type="radio" name="price" value="HIDE" checked><span>Without price</span></label>
+              <label><input type="radio" name="price" value="SOURCE"><span>With price</span></label>
               <label><input type="radio" name="price" value="CUSTOM"><span>My price</span></label>
             </div>
             <div id="custom" class="grid" hidden>
@@ -105,7 +112,8 @@
             </div>
             <p class="hint" id="priceText"></p>
           </fieldset>
-          <div class="f"><label class="fl" for="customer">Prepared for (optional)</label><input id="customer" name="customer" type="text" placeholder="Customer name or mobile"></div>
+          <div class="f"><label class="fl" for="bookingId">Your booking ID (optional)</label><input id="bookingId" name="bookingId" type="text" maxlength="40"></div>
+          <div class="f"><label class="fl" for="customer">Booking contact (optional)</label><input id="customer" name="customer" type="text" maxlength="200" placeholder="Email or mobile"></div>
           <div class="f"><label class="fl" for="notes">Notes (optional, one per line)</label><textarea id="notes" name="notes" rows="2" placeholder="Airport pickup included"></textarea></div>
           <div id="makeProblem"></div>
           <button type="submit" class="btn primary big full" id="make" title="Ctrl+Enter">Make customer copy</button>

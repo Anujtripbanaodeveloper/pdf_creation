@@ -44,7 +44,7 @@ async function makeCopy(request) {
 
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'copy-'));
   try {
-    const result = await renderJob(job, { out, sample: company.gaps.length > 0, profiles, verifier: verifyPdfJs });
+    const result = await renderJob(job, { out, profiles, verifier: verifyPdfJs });
     const pdf = fs.readFileSync(result.file);
     const fileName = path.basename(result.file);
     const by = nameSlug(madeBy);
@@ -56,7 +56,6 @@ async function makeCopy(request) {
       account: user?.username ?? null,
       source: { file: String(body.file ?? '').slice(0, 200) || null, reader: String(body.reader ?? '').slice(0, 20) || null },
       ok: result.ok,
-      sample: result.sample,
       request: job.request,
       job,
       report: result.report,
@@ -69,8 +68,8 @@ async function makeCopy(request) {
       await deleteCopy(before.key);
       replaced = true;
     }
-    console.log('[render]', JSON.stringify({ pages: result.report.pages, ok: result.ok, sample: result.sample, kb: Math.round(pdf.length / 1024), replaced }));
-    const response = json({ key: saved.key, t: copyToken(saved.key), at: saved.at, by, byName: madeBy, name: fileName, report: result.report, ok: result.ok, sample: result.sample, canDelete: true, replaced });
+    console.log('[render]', JSON.stringify({ pages: result.report.pages, ok: result.ok, kb: Math.round(pdf.length / 1024), replaced }));
+    const response = json({ key: saved.key, t: copyToken(saved.key), at: saved.at, by, byName: madeBy, name: fileName, report: result.report, ok: result.ok, canDelete: true, replaced });
     if (renew) response.headers.append('Set-Cookie', renew);
     return response;
   } finally {
