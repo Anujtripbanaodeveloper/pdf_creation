@@ -19,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isPayReminder } from './app/ui/check.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DASH = '—';
@@ -389,8 +390,10 @@ function prepareAir(job, ctx) {
     if (!air._intl && abroad.length) ctx.warn(`Marked domestic, but ${isWord()}: the domestic terms are printed. Check "International".`);
     if (air._intl && codes.length && !abroad.length) ctx.warn('Marked international, but every airport is in India: the international terms are printed. Check "International".');
   } else if (codes.length) {
+    // Every airport known and in India leaves no doubt. The list could miss an Indian airport, so "abroad" is said.
     air._intl = abroad.length > 0;
-    ctx.warn(`Domestic or international is not stated: ${air._intl ? `international, because ${isWord()}` : 'domestic, because every airport is in India'}. Check "International".`);
+    if (air._intl) ctx.warn(`Domestic or international is not stated: international, because ${isWord()}. Check "International".`);
+    else if (segs.some((s) => blank(s.from?.code) || blank(s.to?.code))) ctx.warn('Domestic or international is not stated: domestic, because every airport with a code is in India. Check "International".');
   } else {
     air._intl = true;
     ctx.warn('Domestic or international is not stated and there are no airport codes: the international terms are printed. Check "International".');
@@ -809,7 +812,7 @@ function documentSections(job, ctx, terms, names) {
   let prices = 0;
   // "our TripBanao representative" → "our representative": only a name before another word can go alone.
   const unnamed = (text) => names.filter((n) => n.trim()).reduce((s, n) => s.replace(new RegExp(`${termPattern(n).source}\\s+(?=[A-Za-z])`, 'gi'), ''), String(text));
-  const clearOf = (text) => !ID_LABEL.test(text) && !blocked.some((re) => re.test(text));
+  const clearOf = (text) => !ID_LABEL.test(text) && !isPayReminder(text) && !blocked.some((re) => re.test(text));
   const allowed = (text) => {
     if (!clearOf(text)) {
       removed.push(text.length > 90 ? `${text.slice(0, 90)}…` : text);
@@ -916,25 +919,35 @@ function infoList(title, items) {
   return card.startsWith('<div class="info keep') || card.startsWith('<div class="info two keep') ? section(title, [card]) : `<div class="stay-with">${heading(title)}</div>${card}`;
 }
 
+/** The supplier's rules word for word. One that does not say what it is about gets that in front: "Cancellation: ₹3,500 …". */
+const rulesOf = (subject, says, rules) => list(rules).map((r) => (says.test(r) ? String(r) : `${subject}: ${r}`));
+const cancelRules = (rules) => rulesOf('Cancellation', /cancel|refund|no.?show/i, rules);
+const changeRules = (rules) => rulesOf('Date change', /chang|re-?schedul|re-?issu|amend/i, rules);
+
 function infoSections(model, ctx, kind) {
   const out = [];
   const pkg = kind === 'PKG';
+  const forCustomer = (rules) => list(rules).filter((r) => {
+    if (!isPayReminder(r)) return true;
+    ctx.warn(`Left out, the supplier's payment reminder to you: “${r}”`);
+    return false;
+  });
   if (model.air) {
     const { rules = {}, info, _intl } = model.air.air;
     out.push(infoList(pkg ? 'Important information · Flights' : 'Important information', list(companyTerms()[_intl ? 'air_international' : 'air_domestic']).map(esc)));
-    // This ticket's own rules, word for word.
-    const own = [...(refundText(rules) || blank(rules.refundable) ? [] : [rules.refundable]), ...list(rules.cancellation), ...list(rules.change)];
+    // This ticket's own rules.
+    const own = [...(refundText(rules) || blank(rules.refundable) ? [] : [rules.refundable]), ...cancelRules(forCustomer(rules.cancellation)), ...changeRules(forCustomer(rules.change))];
     if (!own.length) ctx.omit('Cancellation / change rules (not in the source)');
-    out.push(infoList('Rules of this ticket', [...own, ...list(info)].map(esc)));
+    out.push(infoList('Rules of this ticket', [...own, ...forCustomer(info)].map(esc)));
   }
   const hotels = model.hotels ?? [];
   if (hotels.length) out.push(infoList(pkg ? 'Important information · Hotel' : 'Important information', list(companyTerms().hotel).map(esc)));
   for (const h of hotels) {
-    // Each hotel's own cancellation policy and rules, word for word.
+    // Each hotel's own cancellation policy and rules.
     const pol = h.policies ?? {};
-    const cancel = list(pol.cancellation);
+    const cancel = cancelRules(forCustomer(pol.cancellation));
     if (!cancel.length) ctx.omit(`Hotel cancellation policy (${h._label}: not in the source)`);
-    out.push(infoList(`Hotel policy${hotels.length > 1 ? ` · ${esc(h._label)}` : ''}`, [...cancel.map((c) => (/cancel|refund|no.?show/i.test(c) ? esc(c) : `Cancellation: ${esc(c)}`)), ...list(pol.id).map(esc), ...list(pol.other).map(esc)]));
+    out.push(infoList(`Hotel policy${hotels.length > 1 ? ` · ${esc(h._label)}` : ''}`, [...cancel, ...forCustomer(pol.id), ...forCustomer(pol.other)].map(esc)));
   }
   return out;
 }
@@ -1248,10 +1261,19 @@ class Cdp {
     }
   }
 
-  send(method, params = {}, sessionId = undefined) {
+  /** ms: when the connection is lost without a word (the PC went to sleep), the copy must fail, not wait for ever. */
+  send(method, params = {}, sessionId = undefined, ms = 60000) {
     const id = ++this.seq;
     return new Promise((resolve, reject) => {
-      this.calls.set(id, { resolve, reject, method });
+      const timer = setTimeout(() => {
+        this.calls.delete(id);
+        reject(new Error(`The browser stopped answering (${method}). Make the copy again.`));
+      }, ms);
+      const end = (fn) => (v) => {
+        clearTimeout(timer);
+        fn(v);
+      };
+      this.calls.set(id, { resolve: end(resolve), reject: end(reject), method });
       this.ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     });
   }
@@ -1360,6 +1382,7 @@ async function printPdf(doc, outFile) {
   ];
   const child = spawn(launch.exe, args, { stdio: ['ignore', 'ignore', 'pipe'] });
   let cdp;
+  let file = null;
   try {
     cdp = await Cdp.connect(await devtoolsUrl(child));
     const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
@@ -1406,15 +1429,27 @@ async function printPdf(doc, outFile) {
     // Only a copy of several pages carries page numbers: the format has none on its single page.
     let pdf = await print(false);
     if (pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)?.length > 1) pdf = await print(true);
-    return { file: writeOutput(outFile, pdf), fonts: m.fonts, tall: m.tall, html: htmlPath, tmp };
+    file = writeOutput(outFile, pdf);
+    return { file, fonts: m.fonts, tall: m.tall, html: htmlPath, tmp };
   } finally {
     try {
-      await cdp?.send('Browser.close');
+      await cdp?.send('Browser.close', {}, undefined, 3000);
     } catch {
       // the browser may already be gone
     }
     cdp?.close();
-    if (!(await waitExit(child, 5000))) child.kill();
+    if (!(await waitExit(child, 5000))) {
+      child.kill();
+      await waitExit(child, 2000);
+    }
+    if (!file) {
+      // Nothing was printed: the booking must not stay behind in the temporary folder.
+      try {
+        fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      } catch {
+        // the browser can hold its files a little longer; the reason for the failure matters more
+      }
+    }
   }
 }
 

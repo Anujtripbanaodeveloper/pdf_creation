@@ -60,7 +60,11 @@ export function mergeWords(...passes) {
     const besideSure = (o) => o[5] >= 60 && Math.max(o[0] - w[2], w[0] - o[2]) < 1.5 * h && Math.min(o[3], w[3]) - Math.max(o[1], w[1]) > 0.5 * h;
     if (w[5] > 20 || (/[A-Za-z0-9]{2}/.test(w[4]) && out.some(besideSure))) out.push(w);
   }
-  for (const w of out) w[4] = w[4].replace(/^Intemational/, 'International'); // "rn" read as "m"
+  for (const w of out) {
+    w[4] = w[4].replace(/^Intemational/, 'International'); // "rn" read as "m"
+    // Letters drawn alike in both cases: "w4QTZM" is W4QTZM. Only in a code (it has a digit), never in a name.
+    if (/^(?=.*\d)(?=.*[A-Z])(?![A-Z][a-z]+\d+$)[A-Z\dckopsuvwxz]{5,8}$/.test(w[4])) w[4] = w[4].toUpperCase();
+  }
   return out;
 }
 

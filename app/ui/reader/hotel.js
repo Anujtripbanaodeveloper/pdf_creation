@@ -1,4 +1,5 @@
 // Hotel vouchers: the hotel, the stay, the rooms with their guests, and the rules as printed.
+import { isPayReminder } from '../check.js';
 import { blank, cellText, columnOf, confAt, findValue, inColumn, labelled, paragraphs, squash, tablesIn, uniq } from './layout.js';
 import { HARD, LOW, addDays, amountIn, datesIn, isoOf, nameKey, namesIn, timesIn, weekdayFits, withYear } from './values.js';
 
@@ -225,7 +226,7 @@ function policiesIn(rows, isSupplier) {
       continue;
     }
     // The supplier's own voice and process, and lists of amenities, are not the hotel's rules.
-    if (t.length < 14 || t.length > 420 || isSupplier(t) || /\b(?:we|our|us)\b|click\s+here|gift\s+card|^your\s+bank\b|\bsaved\b|^thank\b|:$/i.test(t)) continue;
+    if (t.length < 14 || t.length > 420 || isSupplier(t) || isPayReminder(t) || /\b(?:we|our|us)\b|click\s+here|gift\s+card|^your\s+bank\b|\bsaved\b|^thank\b|:$/i.test(t)) continue;
     const words = t.split(' ').length;
     if (t.split(',').length > 4 && !/\b(?:must|may|might|is|are|will|be)\b/i.test(t)) continue;
     under &&= words >= 4 && (datesIn(t).length > 0 || /\b(?:charge[ds]?|fees?|penalty)\b|%.*\b(?:before|after|within|prior)\b/i.test(t));
@@ -379,6 +380,7 @@ export function readHotel(rows, ref, supplierNames, mark, { withFlights = false 
   const stars = /\b([1-7])\s*-?\s*star\b/i.exec(text)?.[1] ?? (name && rows[name.k].cells.map((c) => starsAfter(c.t)).find(Boolean));
   const payment = paymentIn(rows);
   if (payment.mode === 'PAY_AT_HOTEL' && !payment.pay_at_hotel.length) mark([...at, 'payment', 'mode'], 'The voucher says pay at hotel: add the amount.');
+  if (rows.some((r) => isPayReminder(r.text))) mark([...at, 'status'], 'The supplier wants payment, or it cancels the booking: check that it is paid.');
   const landmark = findValue(rows, /^landmark(?=$|\s*:)/i, (t) => t)?.value ?? null;
   return {
     confirmation_no: confirmation,

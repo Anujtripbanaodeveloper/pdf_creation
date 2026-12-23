@@ -52,6 +52,13 @@ export function problemsIn(job) {
   return out;
 }
 
+/**
+ * The supplier's reminder to the agency, with its buying price: "Pay Amount INR 10,000 by 5 Jan to avoid auto
+ * cancellation". Never for the customer. What is paid at the hotel is the guest's.
+ */
+export const isPayReminder = (text) => /\bpay(?:ment|able)?\b/i.test(text) && /\bauto(?:matic(?:ally)?)?[\s-]*cancel|\bavoid\b.*\bcancel/i.test(text)
+  && !/\bat\s+(?:the\s+)?(?:hotel|property)\b/i.test(text);
+
 const norm = (s) => String(s).replace(/\s+/g, '').toUpperCase();
 // The codes and names worth looking up in the supplier's own text once someone has typed them.
 const CODE_FIELDS = /^(?:pnr|flight|eticket|first|last|confirmation_no)$/;

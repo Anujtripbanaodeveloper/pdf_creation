@@ -42,7 +42,8 @@ The user's rules are in the master prompt, imported here:
   `config/terms.json`: `air_domestic` and `air_international` (the user's text), and `hotel`
   (Claude's draft, approved by the user). They print word for word under Important Information.
   The ticket's own fare rules follow in a card of their own ("Rules of this ticket"), left out when
-  there are none.
+  there are none. A rule that does not say what it is about gets "Cancellation:" or "Date change:" in
+  front, so every charge says what it is for.
   - `air.international` decides which list prints. When it is null, the airport codes decide:
     any airport outside India means international.
   - The REPORT warns when the setting and the airports disagree. The Indian airport list is in
@@ -50,6 +51,10 @@ The user's rules are in the master prompt, imported here:
   - Hotel terms print once; each hotel's own cancellation policy and rules follow under "Hotel policy".
   - A list longer than about 3,000 characters may run on to the next page (`infoCard()`); others stay whole.
 
+- **The supplier's payment reminder never prints.** "Pay Amount INR … by … to avoid auto cancellation"
+  on a voucher is for the agency and holds its buying price. `isPayReminder()` (`app/ui/check.js`)
+  finds such a line: the reader leaves it out and marks the status ("check that it is paid"), and
+  render.mjs refuses to print it from any booking or document.
 - **Any PDF in, our layout out** (user, 22 Dec 2026: "whatever pdf you get you only need to change the
   layout"). A ticket read completely skips step 2 and opens on step 3; doubts show there as one line.
   Step 2 opens only when a copy cannot be made without a field.
@@ -141,6 +146,8 @@ The Claude API reader was removed (user, Dec 2026). Never send a ticket to an ou
     merged word by word. Where they disagree the word counts as unsure and its field turns yellow.
   - The engine does not know ₹ and reads it as 7, 3 or 2. So `findRupees()` finds each ₹ by its
     shape and `wipe()` removes it before recognition; `withRupees()` puts it back.
+  - Letters drawn alike in both cases ("w4QTZM") are read as capitals, only in a code with a digit
+    (`mergeWords()`): names are never touched.
   - Always marked to check, since one wrong digit still looks right: numbers of 10 or more digits,
     a total its lines do not add up to, and rules with amounts.
 - **PDFs** go to the server (`app/readers/builtin.py`, on the website through `api/pdf.py`), which
