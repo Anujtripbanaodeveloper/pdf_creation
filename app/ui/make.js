@@ -8,7 +8,7 @@ import { state } from './state.js';
 const NAME_KEY = 'bnt.madeBy';
 
 /** What other screens do for this one. Set by main.js. */
-export const go = { newCopy: () => {}, check: () => {}, history: () => {} };
+export const go = { newCopy: () => {}, next: () => {}, forget: () => {}, check: () => {}, history: () => {} };
 
 // ---------------------------------------------------------------- who makes it (the website)
 
@@ -59,16 +59,24 @@ export function drawLogos() {
     el('input', { type: 'radio', name: 'logo', value: l.key, checked: l.key === chosen }), el('span', {}, el('img', { src: l.url, alt: l.label })))));
 }
 
-/** The choices for a new booking (nothing given), or those a copy in the History was made with. */
-export function setOptions(request = null) {
+/**
+ * The choices for a new booking (nothing given), or those a copy in the History was made with. keep: 'all' of
+ * them, when something was added to the booking; or the 'look', for the next of several: not the amounts, nor
+ * what is typed for one customer.
+ */
+export function setOptions(request = null, keep = null) {
   const form = $('#options');
-  form.reset();
+  const before = options();
+  if (keep !== 'all') form.reset();
   const pick = (name, value) => {
     const radio = $$(`input[name="${name}"]`, form).find((r) => r.value === value && !r.disabled);
     if (radio) radio.checked = true;
   };
-  $('input[value="SOURCE"]', form).disabled = !state.job.source_price && !isDocument(state.job);
-  pick('logo', request?.logo ?? state.status.company.defaultLogo);
+  const source = $('input[value="SOURCE"]', form);
+  source.disabled = !state.job.source_price && !isDocument(state.job);
+  if (source.disabled && source.checked) pick('price', 'HIDE');
+  if (keep === 'look') for (const name of ['logo', 'bookingDate', 'price', 'gstMode']) pick(name, before[name]);
+  else if (!keep) pick('logo', request?.logo ?? state.status.company.defaultLogo);
   if (request) {
     pick('price', request.price);
     pick('gstMode', request.custom?.gst_mode);
@@ -140,8 +148,18 @@ function notesOn(r) {
   ];
 }
 
+/** Several bookings came in together: how many still have no copy, on every step. */
+export function drawWaiting() {
+  const n = state.waiting.length;
+  $('#waiting').hidden = !n || Boolean(state.result);
+  fill($('#waiting'), state.job
+    ? [`${n === 1 ? 'One more booking' : `${n} more bookings`} after this one. `, button('Skip this one', () => go.next(), 'link')]
+    : [`${n === 1 ? 'One booking still needs its copy' : `${n} bookings still need their copies`}. `, button('Open the next one', () => go.next(), 'link'), button('Forget', () => go.forget(), 'link')]);
+}
+
 export function drawCopy() {
   const r = state.result;
+  drawWaiting();
   $('#copyBar').hidden = !r;
   if (!r) {
     const doubts = $('#left').classList.contains('doubt') && $('#left').textContent;
@@ -152,7 +170,7 @@ export function drawCopy() {
   const kept = r.fromHistory ? `made by ${r.byName ?? r.by}, ${stampText(r.at)}` : `deleted after ${state.status.keepDays} days`;
   fill($('#copyBar'),
     el('div', { class: 'copy-name' }, el('b', {}, r.name), el('small', {}, `${plural(r.report.pages ?? 1, 'page')} · ${kept}`)),
-    copyButtons(r), button('New copy', () => go.newCopy()));
+    copyButtons(r), state.waiting.length ? button(`Next booking (${state.waiting.length} left)`, () => go.next()) : button('New copy', () => go.newCopy()));
   fill($('#copyNotes'), notesOn(r));
   fill($('#copy'), el('iframe', { src: `${WEB ? copyUrl(r) : r.pdf}#view=FitH`, title: 'The customer copy' }));
 }
@@ -171,7 +189,7 @@ export async function makeCopy() {
     if (WEB) {
       const { items, result } = state;
       // The name goes beside the print options, never in them: it is for the History only.
-      Object.assign(body, { madeBy: madeBy(), file: items.map((i) => i.name).join(', '), reader: items[0]?.known ? 'layout' : items.length ? 'general' : 'typed' });
+      Object.assign(body, { madeBy: madeBy(), file: [...new Set(items.map((i) => i.name))].join(', '), reader: items[0]?.known ? 'layout' : items.length ? 'general' : 'typed' });
       // Made again on this screen: the new copy takes the place of the one before.
       if (result?.t && !result.fromHistory) body.replace = { key: result.key, t: result.t };
     }

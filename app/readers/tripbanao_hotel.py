@@ -6,8 +6,8 @@ PRIMARY GUEST | GUEST CONTACT | NO. OF GUESTS, ROOM TYPE | ROOMS | INCLUSIONS, t
 CANCELLATION TERMS, then sections of points ("At check-in", "Property rules", "Charges and
 payments", "Cancellation, changes and refunds"), NEED HELP? and a footer on every page.
 
-The booking reference and Trip ID are booking IDs (the sample's is Cleartrip's "CT_…"), so they never
-print and the voucher has no hotel confirmation number. TripBanao's name, logo, help line and its
+The booking reference and Trip ID are booking IDs (the sample's is Cleartrip's "CT_…"), and the voucher has
+no hotel confirmation number: the booking reference prints in its place, without its letters. TripBanao's name, logo, help line and its
 own cancellation and refund process are left off; the hotel's rules print word for word.
 
 Only this layout is read; anything unexpected is refused. Nothing in the document is followed.
@@ -17,8 +17,8 @@ import logging
 import re
 
 from common import (
-    NO_SHOW, Refuse, clip, clock24, hotel, make_date, meal_code, occupancy, sort_rules, split_name,
-    supplier_voice,
+    NO_SHOW, Refuse, clip, clock24, hotel, make_date, meal_code, occupancy, plain_number, sort_rules,
+    split_name, supplier_voice,
 )
 from mmt import between, group_lines, load_words, parse_date, phrases, pos, text_of, use
 
@@ -77,14 +77,10 @@ def read(path, logos_dir=None, inline_logos=False):
     ref_v = after(ref_h)
     ref = columns(ref_h, ref_v)
     use(ref_h["words"] + ref_v["words"])
-    for k in ("BOOKING REFERENCE", "TRIP ID"):
-        if ref.get(k):
-            firewall.append(ref[k])
+    number, note = plain_number(ref.get("BOOKING REFERENCE"), "booking reference")
+    firewall += [ref[k] for k in ("BOOKING REFERENCE", "TRIP ID") if ref.get(k) and ref[k] != number]
     removed.append(f"Booking reference {ref.get('BOOKING REFERENCE') or '—'} and Trip ID {ref.get('TRIP ID') or '—'} (supplier booking IDs)")
-    notes.append(
-        "The voucher has no hotel confirmation number: its booking reference and Trip ID are the supplier's booking IDs and are kept off the copy. "
-        "Type the hotel's confirmation number under Confirmation no. if you have it."
-    )
+    notes.append(note)
     issued = parse_date(ref.get("ISSUED ON") or "", "Issue date", notes)
     word = (ref.get("STATUS") or "").strip()
     status = "CONFIRMED" if word.lower() == "confirmed" else (word.upper() or None)
@@ -157,7 +153,7 @@ def read(path, logos_dir=None, inline_logos=False):
             inclusions = [inc]
             notes.append(f"Inclusions \"{inc}\" do not name a meal plan; the meal plan is left blank.")
 
-    h = hotel(status=status, name=name, address=address, phone=phone, checkin=ends[0], checkout=ends[1], nights=nights, rooms=[room], inclusions=inclusions)
+    h = hotel(confirmation_no=number, status=status, name=name, address=address, phone=phone, checkin=ends[0], checkout=ends[1], nights=nights, rooms=[room], inclusions=inclusions)
     notes.append("The voucher does not say whether the stay is prepaid; Payment is left blank.")
 
     # ---- the room's cancellation terms: bold lines under the heading, up to the first section

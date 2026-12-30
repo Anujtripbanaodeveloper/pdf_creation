@@ -1,7 +1,7 @@
 """Reads a supplier's PDF for the website (a Vercel Python function): POST /api/pdf, body = the PDF.
 
-Answers what app/readers/builtin.py finds: {"text", "job"} when a reader knows the layout, else the
-words with their places ("pages") or a scan's pictures ("images") for the general reader in the page.
+Answers what app/readers/builtin.py finds: the text, the words with their places ("pages") or a scan's
+pictures ("images") for the general reader in the page, and the job when a reader knows the layout.
 
 No sign-in is needed (the user's choice on 16 Dec 2026), but the request must come from the Customer
 Copy page itself, at most 40 a minute from one address. The file is written to /tmp for the readers

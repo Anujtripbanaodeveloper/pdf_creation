@@ -4,10 +4,11 @@
  */
 import { after, drawMenu, openPassword, openSignIn } from './account.js';
 import { api, keepAwake, on, VERSION, warmUp, WEB } from './api.js';
-import { $, $$, ask, button, choose, closePanel, el, fill, note, openPanel, toast } from './dom.js';
-import { drawForm, goToFirst, missing, openForm, setKind, wireForm } from './form.js';
+import { isDocument, listOf } from './check.js';
+import { $, $$, ask, button, choose, closePanel, dateText, el, fill, note, openPanel, toast } from './dom.js';
+import { drawForm, goToFirst, jobToPrint, missing, openForm, setKind, wireForm } from './form.js';
 import { openHistory, wireHistory } from './history.js';
-import { askName, drawChoices, drawCopy, drawLogos, fingerprint, go, makeCopy, setOptions, showName } from './make.js';
+import { askName, drawChoices, drawCopy, drawLogos, drawWaiting, fingerprint, go, makeCopy, setOptions, showName } from './make.js';
 import { itemsFrom, readItems, release, takeFrom } from './source.js';
 import { normalJob, state } from './state.js';
 
@@ -28,22 +29,35 @@ function show(step) {
     if (n === view) b.setAttribute('aria-current', 'step');
     else b.removeAttribute('aria-current');
   }
+  drawWaiting();
   scrollTo(0, 0);
 }
 
 const unsaved = () => Boolean(state.job) && fingerprint() !== state.saved;
 const okToLeave = async () => !unsaved() || ask('This booking is not in a copy yet. Leave it?', 'Leave it');
 
-function forget() {
-  release(state.items);
+const waitingItems = () => state.waiting.flatMap((b) => b.items);
+
+/** Closes the booking on the screen. Others that came in with it still wait for their copy. */
+function close() {
+  release(state.items, waitingItems());
   Object.assign(state, { items: [], asRead: null, job: null, marks: {}, text: null, saved: '', result: null });
 }
 
 async function newCopy() {
   if (reading || !(await okToLeave())) return;
-  forget();
+  close();
   fill($('#readProblem'));
   show(1);
+}
+
+/** The next of several bookings that came in together. */
+async function nextBooking() {
+  if (reading || !state.waiting.length || !(await okToLeave())) return;
+  const [booking, ...others] = state.waiting;
+  close();
+  state.waiting = others;
+  open(booking, 'look');
 }
 
 /** To step 3, unless something is still needed: then to the first such field. */
@@ -69,41 +83,81 @@ function drawReading(items, text) {
   $('#busyText').textContent = text;
 }
 
-/** Reads the items and opens the booking. Several screenshots make one booking. */
-async function read(items) {
+/** "Rohan Sharma · DEL → BOM · 15 Dec 2026" */
+function titleOf({ air, hotels }) {
+  const journeys = listOf(air?.journeys).filter((j) => listOf(j.segments).length);
+  const flights = journeys.flatMap((j) => j.segments);
+  const [hotel] = listOf(hotels);
+  const lead = listOf(air?.passengers)[0] ?? listOf(hotel?.rooms).flatMap((r) => listOf(r.guests))[0];
+  const route = [flights[0]?.from?.code, ...journeys.map((j) => j.segments.at(-1).to?.code)].filter(Boolean).join(' → ');
+  const day = flights[0]?.dep ?? hotel?.checkin?.date;
+  return [[lead?.first, lead?.last].filter(Boolean).join(' '), route, hotel?.name, day && dateText(day)].filter(Boolean).join(' · ');
+}
+
+/** The bookings that came in → the copies to make of them, one after the other. Null: not now. */
+async function copiesOf(found, add) {
+  const trips = found.filter((b) => !isDocument(b.job));
+  const each = [...trips, ...found.filter((b) => isDocument(b.job))];
+  const { fits, joined, related } = await import('./reader/several.js');
+  if (trips.length < 2 || !fits(trips)) {
+    if (each.length > 1) toast(`${each.length} separate bookings: each gets its own copy.`);
+    return each;
+  }
+  const rest = each.slice(trips.length);
+  if (add) return [joined(trips), ...rest];
+  const answers = [['each', 'A copy for each'], ['one', `One copy for ${trips.length === 2 ? 'both' : 'all'}`]];
+  if (!related(trips)) answers.reverse(); // the likely one comes last, as the main button
+  answers[1].push('primary');
+  const answer = await choose(`${trips.length} bookings were found:\n${trips.map((b) => `•  ${titleOf(b.job)}`).join('\n')}`, answers);
+  return answer && (answer === 'one' ? [joined(trips), ...rest] : each);
+}
+
+/** Reads the items and opens the booking in them. add: they go with the booking on the screen. */
+async function read(items, add) {
+  const before = state.items;
   reading = true;
   show(1);
   fill($('#readProblem'));
   drawReading(items, 'Reading…');
   try {
     await ready;
-    const booking = await readItems(items, { suppliers: state.status.suppliers, onProgress: (text) => drawReading(items, text) });
-    state.items = items;
-    if (booking.job.type) open(booking);
+    const current = add ? { job: jobToPrint(), marks: state.marks, text: state.text, by: null, items: before } : null;
+    const found = await readItems(items, { suppliers: state.status.suppliers, onProgress: (text) => drawReading(items, text), current });
+    const copies = await copiesOf(found, add);
+    if (!copies) return;
+    const [booking, ...others] = copies;
+    if (add && !others.length && JSON.stringify(booking.job) === JSON.stringify(current.job)) toast('Nothing new was found in it.');
+    state.waiting = [...others, ...state.waiting];
+    if (booking.job.type) open(booking, add ? 'all' : null);
     else {
-      state.asRead = booking.job;
+      Object.assign(state, { items, asRead: booking.job });
       fill($('#readProblem'), note('warn', 'Hardly any text was found in it. Try a larger or clearer screenshot, or type the booking in while you look at it. ', button('Type it in', byHand, 'link')));
     }
   } catch (e) {
-    if (!e.handled) fill($('#readProblem'), note('bad', e.message || 'It could not be read.'));
-    release(items.filter((i) => !state.items.includes(i)));
+    if (!e.handled) fill($('#readProblem'), note('bad', e.message || 'It could not be read.', state.job ? [' ', button('Back to the booking', () => show(2), 'link')] : null));
   } finally {
     reading = false;
     drawReading([], '');
+    release([...before, ...items], [...state.items, ...waitingItems()]);
   }
 }
 
-/** A booking, read or from the History, into the form. */
-function open({ job, marks = {}, text = null, request = null, result = null }) {
-  Object.assign(state, { asRead: normalJob(job), job: normalJob(job), marks: { ...marks }, text, result });
+/**
+ * A booking into the form: just read, typed in, or from the History. keep: the choices of step 3 that stay
+ * (setOptions). When something was added to the booking on the screen that is all of them, and its copy.
+ */
+function open({ job, marks = {}, text = null, items = [], request = null, result = null }, keep = null) {
+  const added = keep === 'all';
+  const notPrinted = added && (unsaved() || Boolean(state.result));
+  Object.assign(state, { items, asRead: normalJob(job), job: normalJob(job), marks: { ...marks }, text, result: added ? state.result : result });
   openForm();
-  setOptions(request);
-  state.saved = fingerprint();
+  setOptions(request, keep);
+  state.saved = notPrinted ? '' : fingerprint();
   drawSource();
   drawChoices();
   drawCopy();
   // A ticket that was read completely needs nothing more: straight to the logo and price.
-  show(result || (state.items.length && !missing().length) ? 3 : 2);
+  show(result || (items.length && !missing().length) ? 3 : 2);
 }
 
 /** Starts an empty booking; a file that could not be read stays beside it. */
@@ -111,29 +165,30 @@ async function byHand() {
   if (reading) return;
   await ready;
   const report = { detected_type: 'Typed in by hand', removed: [], ocr_doubts: [], notes: [] };
-  open({ job: { type: null, booking_date: null, issued: null, _report: report, _firewall: state.asRead?._firewall ?? [] } });
+  open({ job: { type: null, booking_date: null, issued: null, _report: report, _firewall: state.asRead?._firewall ?? [] }, items: state.items });
   setKind('AIR');
   state.asRead = structuredClone(state.job);
   state.saved = fingerprint();
   drawForm();
 }
 
-/** Something pasted, dropped or chosen, on any screen. */
-async function take({ files = [], text = '', refused = null }) {
+/** Something pasted, dropped or chosen, on any screen. add: chosen to go with the booking on the screen. */
+async function take({ files = [], text = '', refused = null }, add = false) {
   if (refused) toast(`“${refused}” cannot be read. Use a screenshot, a photo, a PDF or a Word file (.docx).`);
   if (reading || (!files.length && !text)) return;
-  let add = false;
-  if (view === 2 && state.items.length) {
-    const lost = unsaved() ? ' What you changed is replaced.' : '';
-    const answer = await choose(`Is this another part of the same ticket?${lost}`, [['new', 'No, a new ticket'], ['add', 'Yes, add it', 'primary']]);
-    if (!answer) return;
-    add = answer === 'add';
+  const changed = Boolean(state.job) && JSON.stringify(state.job) !== JSON.stringify(state.asRead);
+  if (state.items.length && (view === 2 || (view === 3 && !state.result))) {
+    if (!add || changed) {
+      const lost = changed ? ' What you changed may be lost.' : '';
+      const answer = await choose(`Add this to the booking on the screen, or start a new one?${lost}`, [['new', 'New booking'], ['add', 'Add it', 'primary']]);
+      if (!answer) return;
+      add = answer === 'add';
+    }
   } else if (!(await okToLeave())) return;
   try {
     const items = itemsFrom({ files, text });
-    if (add) items.unshift(...state.items);
-    else forget();
-    await read(items);
+    if (!add) close();
+    await read(items, add);
   } catch (e) {
     toast(e.message);
   }
@@ -158,13 +213,15 @@ async function pasteFromClipboard() {
 // ---------------------------------------------------------------- 2: the ticket beside the form
 
 function drawSource() {
-  const shown = state.items.map((i) => {
-    if (i.kind === 'pdf') return el('iframe', { src: `${i.url}#view=FitH`, title: i.name });
+  // A PDF of several bookings can be there once for each.
+  const files = state.items.filter((i, n, all) => !i.url || all.findIndex((o) => o.url === i.url) === n);
+  const shown = files.map((i) => {
+    if (i.kind === 'pdf') return el('iframe', { src: `${i.url}#page=${i.at ?? 1}&view=FitH`, title: i.name });
     if (i.kind === 'image') return el('img', { src: i.url, alt: i.name, title: 'Click to enlarge', onclick: (e) => e.target.classList.toggle('large') });
     return el('pre', {}, i.text);
   });
   $('#step2').classList.toggle('alone', !shown.length);
-  $('#sourceName').textContent = state.items.length > 1 ? `${state.items.length} files` : state.items[0]?.name ?? '';
+  $('#sourceName').textContent = files.length > 1 ? `${files.length} files` : files[0]?.name ?? '';
   fill($('#source'), shown);
 }
 
@@ -199,7 +256,7 @@ async function checkVersion() {
   if (document.hidden || !VERSION) return;
   const latest = await fetch('/version.json', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
   if (!latest || latest.version === VERSION) return;
-  if (view === 1 && !reading && !$('dialog[open]')) location.reload();
+  if (view === 1 && !reading && !state.waiting.length && !$('dialog[open]')) location.reload();
   else $('#newVersion').hidden = false;
 }
 
@@ -230,16 +287,18 @@ function wireIntake() {
     if (!$('dialog[open]')) take(takeFrom(e.dataTransfer));
   });
   const file = $('#file');
-  const chooseFile = () => {
+  let adding = false;
+  const chooseFile = (add) => () => {
+    adding = add;
     warmUp();
     file.click();
   };
-  $('#chooseFile').addEventListener('click', chooseFile);
-  $('#addMore').addEventListener('click', chooseFile);
+  $('#chooseFile').addEventListener('click', chooseFile(false));
+  $('#addMore').addEventListener('click', chooseFile(true));
   file.addEventListener('change', () => {
     const files = [...file.files];
     file.value = '';
-    take({ files });
+    take({ files }, adding);
   });
   $('#pasteButton').addEventListener('click', pasteFromClipboard);
   $('#byHand').addEventListener('click', byHand);
@@ -276,7 +335,7 @@ function wire() {
     if (view !== 'history' && !reading && (await okToLeave())) go.history();
   });
   wireHistory((copy) => {
-    forget();
+    close();
     open({ job: copy.job, request: copy.request, result: { ...copy, name: copy.file, fromHistory: true } });
   });
 
@@ -287,7 +346,7 @@ function wire() {
     for (const menu of $$('.menu[open]')) if (!menu.contains(e.target) || e.target.closest('.menu > div button')) menu.open = false;
   });
   addEventListener('beforeunload', (e) => {
-    if (unsaved()) e.preventDefault();
+    if (unsaved() || state.waiting.length) e.preventDefault();
   });
   if (WEB) document.addEventListener('visibilitychange', checkVersion);
 }
@@ -295,12 +354,18 @@ function wire() {
 function connect() {
   Object.assign(go, {
     newCopy,
+    next: nextBooking,
+    forget: () => {
+      release(waitingItems(), state.items);
+      state.waiting = [];
+      drawWaiting();
+    },
     check: () => {
       show(2);
       goToFirst();
     },
     history: () => {
-      forget();
+      close();
       show('history');
       openHistory();
     },
@@ -343,7 +408,7 @@ async function start() {
   else keepAwake();
   // The readers load while the person looks for their screenshot.
   (window.requestIdleCallback ?? setTimeout)(() => {
-    import('./reader/index.js').catch(() => {});
+    for (const reader of ['index', 'several']) import(`./reader/${reader}.js`).catch(() => {});
     import('./ocr.js').then((m) => m.startOcr()).catch(() => {});
   });
 }

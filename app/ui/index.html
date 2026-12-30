@@ -30,6 +30,7 @@
   </header>
   <div id="offline" class="bar bad" role="alert" hidden></div>
   <div id="newVersion" class="bar" hidden>A new version is ready. <button type="button" class="link" id="refresh">Refresh</button></div>
+  <div id="waiting" class="bar" hidden></div>
 
   <main>
     <!-- 1: the ticket comes in -->
@@ -39,7 +40,7 @@
         <div id="dropIdle">
           <p class="keys" aria-hidden="true"><kbd>Ctrl</kbd> + <kbd>V</kbd></p>
           <p class="drop-title">Paste a screenshot of the ticket</p>
-          <p class="hint">or drop a file here. Screenshot, photo, PDF or Word.</p>
+          <p class="hint">or drop one or more files here. Screenshot, photo, PDF or Word.</p>
           <p class="row-center">
             <button type="button" class="btn primary" id="pasteButton">Paste</button>
             <button type="button" class="btn" id="chooseFile">Choose a file</button>
@@ -70,7 +71,7 @@
           <div id="form"></div>
         </div>
         <aside class="side">
-          <div class="side-head"><b id="sourceName">Ticket</b><button type="button" class="link" id="addMore">+ Add another screenshot</button></div>
+          <div class="side-head"><b id="sourceName">Ticket</b><button type="button" class="link" id="addMore">+ Add another file</button></div>
           <div id="source" class="source"></div>
         </aside>
       </div>

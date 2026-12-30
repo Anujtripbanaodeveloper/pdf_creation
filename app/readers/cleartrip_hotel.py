@@ -6,8 +6,8 @@ a room table (Room type | Rooms | No. of guests), a guest table (Guest name | Co
 Inclusions, and boxes for Cleartrip support and the hotel. Page 2 has the policies: headings, each
 followed by points marked with a dot.
 
-The voucher number and the Trip ID are Cleartrip's booking IDs, so they never print: the voucher
-has no hotel confirmation number. Cleartrip's own cancellation process, refund times and anything
+The voucher number and the Trip ID are Cleartrip's booking IDs, and the voucher has no hotel
+confirmation number: the voucher number prints in its place, without its letters. Cleartrip's own cancellation process, refund times and anything
 that names Cleartrip or speaks as it ("we", "our") are left off; the room's cancellation rule, the
 no-show rule and the hotel's rules print word for word.
 
@@ -18,8 +18,8 @@ import logging
 import re
 
 from common import (
-    MONTHS, NO_SHOW, Refuse, clip, clock24, date_in_year_of, hotel, meal_code, occupancy, sort_rules,
-    split_name, supplier_voice,
+    MONTHS, NO_SHOW, Refuse, clip, clock24, date_in_year_of, hotel, meal_code, occupancy, plain_number,
+    sort_rules, split_name, supplier_voice,
 )
 from mmt import between, group_lines, load_words, parse_date, phrases, pos, text_of, use
 
@@ -75,15 +75,13 @@ def read(path, logos_dir=None, inline_logos=False):
     if not vm:
         raise Refuse("The Voucher Number line is not in the form the built-in reader knows.")
     use(vline["words"])
-    firewall += [vm.group(1), vm.group(3)]
+    number, note = plain_number(vm.group(1), "voucher number")
+    firewall += [t for t in (vm.group(1), vm.group(3)) if t != number]
     removed.append(f"Cleartrip voucher number {vm.group(1)} and Cleartrip Trip ID {vm.group(3)} (supplier booking IDs)")
     issued = parse_date(vm.group(2), "Issue date", notes)
     if not issued:
         raise Refuse("The issue date could not be read, so the year of the stay is unknown.")
-    notes.append(
-        "The voucher has no hotel confirmation number: its voucher number is Cleartrip's booking ID and is kept off the copy. "
-        "Type the hotel's confirmation number under Confirmation no. if you have it."
-    )
+    notes.append(note)
 
     # ---- the hotel: its name (large, bold) and the address under it
     top = between(p0, None, pos(vline))
@@ -211,7 +209,7 @@ def read(path, logos_dir=None, inline_logos=False):
         removed.append("Cleartrip support box (helpline and web address)")
     removed.append("Cleartrip logo")
 
-    h = hotel(name=name, address=address or None, phone=phone, checkin=ends[0], checkout=ends[1], nights=nights, rooms=rooms, inclusions=inclusions)
+    h = hotel(confirmation_no=number, name=name, address=address or None, phone=phone, checkin=ends[0], checkout=ends[1], nights=nights, rooms=rooms, inclusions=inclusions)
     notes.append("The voucher does not say whether the stay is prepaid; Payment is left blank.")
 
     # ---- page 2: the policies

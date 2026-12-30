@@ -307,11 +307,17 @@ function journeysOf(flights) {
     if (last?.to.code && last.to.code === s.from.code && !home && wait >= 0 && wait <= 24) journey.segments.push(s);
     else journeys.push({ label: null, segments: [s] });
   }
+  return { journeys, ...nameJourneys(journeys) };
+}
+
+/** Names the journeys and numbers their flights, in the order given: { type, trip_type } */
+export function nameJourneys(journeys) {
   const start = journeys[0].segments[0].from.code;
   const isReturn = journeys.length === 2 && start && start === journeys[1].segments.at(-1).to.code;
   journeys.forEach((j, i) => (j.label = journeys.length === 1 ? 'Onward' : isReturn ? ['Onward', 'Return'][i] : `Journey ${i + 1}`));
   journeys.flatMap((j) => j.segments).forEach((s, i) => (s.id = `S${i + 1}`));
-  return { journeys, type: journeys.length === 1 ? 'AIR_ONEWAY' : isReturn ? 'AIR_RETURN' : 'AIR_MULTICITY' };
+  if (journeys.length === 1) return { type: 'AIR_ONEWAY', trip_type: 'One way' };
+  return isReturn ? { type: 'AIR_RETURN', trip_type: 'Return' } : { type: 'AIR_MULTICITY', trip_type: 'Multi-city' };
 }
 
 // ---------------------------------------------------------------- passengers
@@ -491,7 +497,7 @@ export function readAir(rows, ref, mark) {
   }
   if (!flights.length) return null;
 
-  const { journeys, type } = journeysOf(flights);
+  const { journeys, type, trip_type } = journeysOf(flights);
   const segments = journeys.flatMap((j) => j.segments);
   const passengers = receipt?.passengers ?? readPassengers(rows, flights);
   // Printed once for the whole ticket: from its short labels, not from the sentences of its rules.
@@ -530,7 +536,7 @@ export function readAir(rows, ref, mark) {
     air: {
       pnr: codes[0] ?? null,
       status: flights.every((f) => f.confirmed) ? 'CONFIRMED' : null,
-      trip_type: { AIR_ONEWAY: 'One way', AIR_RETURN: 'Return', AIR_MULTICITY: 'Multi-city' }[type],
+      trip_type,
       international: null,
       passengers: passengers.map((p) => p.person),
       journeys,

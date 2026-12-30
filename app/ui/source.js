@@ -1,5 +1,5 @@
-// What the person pastes, drops or chooses → the booking. Pictures, Word files and text are read here in
-// the browser; only a PDF goes to the server, which deletes it as soon as it has been read.
+// What the person pastes, drops or chooses → the bookings in it. Pictures, Word files and text are read here
+// in the browser; only a PDF goes to the server, which deletes it as soon as it has been read.
 import { AppError, api } from './api.js';
 import { docxText } from './docx.js';
 
@@ -30,12 +30,18 @@ export function itemsFrom({ files = [], text = '' }) {
   return items;
 }
 
-export const release = (items) => items.forEach((i) => i.url && URL.revokeObjectURL(i.url));
+/** Lets go of the files, but not of one that kept items show too: a PDF can hold several bookings. */
+export function release(items, kept = []) {
+  const inUse = new Set(kept.map((i) => i.url));
+  for (const { url } of items) if (url && !inUse.has(url)) URL.revokeObjectURL(url);
+}
 
-const recognise = async (blob) => (await import('./ocr.js')).readPicture(blob);
+// One picture after another: the engine reads one at a time.
+let pictures = Promise.resolve();
+const recognise = (blob) => (pictures = pictures.catch(() => {}).then(async () => (await import('./ocr.js')).readPicture(blob)));
 const blobOf = (dataUrl) => new Blob([Uint8Array.from(atob(dataUrl.split(',')[1]), (c) => c.charCodeAt(0))]);
 
-/** Fills item.pages (words with places) or item.text; a PDF of a known supplier also gets item.known. */
+/** Fills item.pages (words with places) or item.text; a PDF of a known layout also gets item.known, its booking. */
 async function readItem(item) {
   if (item.pages || item.text) return;
   if (item.kind === 'image') item.pages = [await recognise(item.file)];
@@ -46,10 +52,32 @@ async function readItem(item) {
     item.source = pdf.text;
     item.known = pdf.job ?? null;
     item.barcodes = pdf.barcodes ?? [];
-    item.pages = pdf.pages ?? [];
     // A scanned PDF has no text: its pages come back as pictures.
-    for (const url of pdf.images ?? []) item.pages.push(await recognise(blobOf(url)));
+    item.pages = pdf.pages ?? await Promise.all((pdf.images ?? []).map((url) => recognise(blobOf(url))));
   }
+}
+
+const PDFS_AT_ONCE = 4;
+
+/** Reads every file: the PDFs side by side on the server, everything else here. */
+async function readAll(items, onProgress) {
+  let done = 0;
+  const say = () => onProgress(items.length > 1 ? `Reading ${Math.min(done + 1, items.length)} of ${items.length}…` : 'Reading…');
+  const work = async (queue) => {
+    for (let item = queue.shift(); item; item = queue.shift()) {
+      try {
+        await readItem(item);
+      } catch (e) {
+        if (items.length > 1) e.message = `“${item.name}”: ${e.message}`;
+        throw e;
+      }
+      done += 1;
+      say();
+    }
+  };
+  say();
+  const pdfs = items.filter((i) => i.kind === 'pdf');
+  await Promise.all([work(items.filter((i) => i.kind !== 'pdf')), ...Array.from({ length: PDFS_AT_ONCE }, () => work(pdfs))]);
 }
 
 /** The airline's barcodes in a PDF, one for each passenger in the ticket's order. Any other number: none is used. */
@@ -59,21 +87,24 @@ function addBarcodes(job, items) {
   if (passengers.length && barcodes.length === passengers.length) passengers.forEach((p, i) => { p.barcode = barcodes[i]; });
 }
 
-/** items → { job, marks, text }. text: what the supplier's own file says, to check typed codes against (null for pictures). */
-export async function readItems(items, { suppliers, onProgress = () => {} }) {
-  for (const [i, item] of items.entries()) {
-    onProgress(items.length > 1 ? `Reading ${i + 1} of ${items.length}…` : 'Reading…');
-    await readItem(item);
-  }
-  if (items.length === 1 && items[0].known) {
-    addBarcodes(items[0].known, items);
-    return { job: items[0].known, marks: {}, text: items[0].source };
-  }
-  const { read } = await import('./reader/index.js');
-  const source = items.some((i) => i.kind === 'image') ? 'image' : items.some((i) => i.kind === 'pdf') ? 'pdf' : 'text';
-  const input = { pages: items.flatMap((i) => i.pages ?? []), text: items.map((i) => i.text ?? '').join('\n\n') };
-  const result = read(input, { supplierNames: suppliers, source });
-  addBarcodes(result.job, items);
-  const exact = items.every((i) => i.kind !== 'image' && !(i.pages ?? []).some((p) => p.ocr));
-  return { ...result, text: exact ? result.text : null };
+/**
+ * items → [{ job, marks, text, items }], the bookings they hold (reader/several.js). text: what the supplier's
+ * own file says, to check typed codes against (null for pictures). current: the booking on the screen, when
+ * the items are added to it.
+ */
+export async function readItems(items, { suppliers, onProgress = () => {}, current = null }) {
+  await readAll(items, onProgress);
+  const [{ read }, { bookingsIn }] = await Promise.all([import('./reader/index.js'), import('./reader/several.js')]);
+  const together = (some) => {
+    if (some.length === 1 && some[0].known) {
+      addBarcodes(some[0].known, some);
+      return { job: some[0].known, marks: {}, text: some[0].source, by: null };
+    }
+    const seen = some.some((i) => i.kind === 'image' || i.pages?.some((p) => p.ocr));
+    const source = seen ? 'image' : some.some((i) => i.kind === 'pdf') ? 'pdf' : 'text';
+    const result = read({ pages: some.flatMap((i) => i.pages ?? []), text: some.map((i) => i.text ?? '').join('\n\n') }, { supplierNames: suppliers, source });
+    addBarcodes(result.job, some);
+    return { ...result, text: seen ? null : result.text };
+  };
+  return bookingsIn(items, together, current);
 }

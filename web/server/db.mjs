@@ -14,6 +14,7 @@
  */
 import postgres from 'postgres';
 import { HISTORY_DAYS, KEEP_PDF_DAYS } from '../../app/options.mjs';
+import { confirmationsOf } from '../../app/ui/check.js';
 
 export const dbOn = () => Boolean(process.env.DATABASE_URL);
 
@@ -113,10 +114,11 @@ function rowOf(info, record) {
     account: text(record.account),
     file_name: info.file,
     booking_type: text(job.type),
-    reference: text(air?.pnr) ?? text(hotels[0]?.confirmation_no),
+    // Every number the copy prints, so that a search finds it by any of them.
+    reference: text([...new Set([air?.pnr, ...list(air?.journeys).map((j) => j?.pnr), ...hotels.flatMap(confirmationsOf)].map(text).filter(Boolean))].join(', ')),
     status: text(air?.status) ?? text(hotels[0]?.status),
     lead_name: person(lead),
-    names: text([...list(air?.passengers), ...guests].map(person).filter(Boolean).join('; ')),
+    names: text([...new Set([...list(air?.passengers), ...guests].map(person).filter(Boolean))].join('; ')),
     route: text(route),
     hotel: text(hotels.map((h) => h?.name).filter(Boolean).join(', ')),
     travel_date: isoDate(segs[0]?.dep) ?? isoDate(hotels[0]?.checkin?.date),

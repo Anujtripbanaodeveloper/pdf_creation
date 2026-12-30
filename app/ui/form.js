@@ -179,13 +179,15 @@ function airRules() {
     )));
 }
 
-function roomBlock(at, room, removable) {
+/** numbered: the hotel gave each room a confirmation number of its own. */
+function roomBlock(at, room, { removable, numbered }) {
   const f = (label, key, o) => field(label, [...at, ...key], o);
   const guests = room.guests ?? [];
   return el('div', { class: 'item' },
     el('div', { class: 'item-head' }, el('b', {}, `Room ${at.at(-1) + 1}`), removable ? removeButton('room', at) : null),
     grid(
       f('Room type', ['type'], { w: 5 }), f('Meal plan', ['meal_plan'], { w: 3, kind: 'select', options: MEALS }), f('Adults', ['adults'], { w: 2, kind: 'number' }), f('Children’s ages', ['children_ages'], { w: 2, kind: 'list' }),
+      numbered ? f('Confirmation no.', ['confirmation_no'], { w: 5, mono: true }) : null,
     ),
     guests.map((g, gi) => el('div', { class: 'row' }, grid(
       field('Title', [...at, 'guests', gi, 'title'], { w: 2, list: 'dl-title', ph: 'Title', bare: true }),
@@ -220,16 +222,18 @@ function hotelCard(job, hotel, i) {
   const rooms = hotel.rooms ?? [];
   const many = job.hotels.length > 1;
   const bookedHere = kindOf(job) === 'HOTEL' && !i;
+  const numbered = rooms.some((r) => !isBlank(r.confirmation_no));
+  const ofHotel = !numbered || !isBlank(hotel.confirmation_no);
   return el('section', { class: 'card' },
     el('div', { class: 'item-head' }, el('h2', {}, many ? `Hotel ${i + 1}` : 'Hotel'), many ? removeButton('hotel', at) : null),
     grid(
-      f('Hotel name', ['name'], { w: 8 }), f('Confirmation no.', ['confirmation_no'], { w: 4, mono: true }),
+      f('Hotel name', ['name'], { w: ofHotel ? 8 : 12 }), ofHotel ? f('Confirmation no.', ['confirmation_no'], { w: 4, mono: true }) : null,
       f('Status', ['status'], { w: bookedHere ? 9 : 12, kind: 'choice', options: STATUSES }), bookedHere ? field('Booked on', ['booking_date'], { w: 3, kind: 'date' }) : null,
       f('Check-in', ['checkin', 'date'], { w: 3, kind: 'date' }), f('Time', ['checkin', 'time'], { w: 2, kind: 'time' }),
       f('Check-out', ['checkout', 'date'], { w: 3, kind: 'date' }), f('Time', ['checkout', 'time'], { w: 2, kind: 'time' }), f('Nights', ['nights'], { w: 2, kind: 'number' }),
       f('Address', ['address'], { w: 8 }), f('Phone', ['phone'], { w: 4 }),
     ),
-    rooms.map((r, ri) => roomBlock([...at, 'rooms', ri], r, rooms.length > 1)),
+    rooms.map((r, ri) => roomBlock([...at, 'rooms', ri], r, { removable: rooms.length > 1, numbered })),
     addButton('Room', () => {
       hotel.rooms = [...rooms, NEW.room()];
       return [...at, 'rooms', rooms.length, 'type'];
@@ -299,7 +303,7 @@ const TITLES = {
 /** What a copy cannot be made without: [{ path, text }]. Anything else that is empty prints as “—”. */
 export const missing = () => (state.job ? problemsIn(jobToPrint()) : []);
 
-const HELPFUL = /^(?:\["air","pnr"\]|\["hotels",\d+,"confirmation_no"\])$/;
+const HELPFUL = /^(?:\["air","pnr"\]|\["hotels",\d+,(?:"rooms",\d+,)?"confirmation_no"\])$/;
 const typed = new Set(); // paths the person has typed in
 
 /** Colours the fields, writes the small titles and counts what is left to do. */

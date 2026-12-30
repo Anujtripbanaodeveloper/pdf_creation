@@ -10,6 +10,9 @@ export const hasHotel = (job) => /^(?:HOTEL|PACKAGE)$/.test(String(job?.type ?? 
 
 export const isDocument = (job) => String(job?.type ?? '').toUpperCase() === 'DOCUMENT';
 
+/** A hotel's confirmation numbers, each once: those of the whole stay ("880101, 880102"), then each room's own. */
+export const confirmationsOf = (hotel) => [...new Set([hotel, ...listOf(hotel?.rooms)].flatMap((h) => String(h?.confirmation_no ?? '').split(',')).map((c) => c.trim()).filter(Boolean))];
+
 /** What would stop the copy or make it wrong, each with the field it is about: [{ path, text }]. */
 export function problemsIn(job) {
   if (!job || typeof job !== 'object' || Array.isArray(job)) return [{ path: [], text: 'There is no booking data.' }];
@@ -56,7 +59,7 @@ export function problemsIn(job) {
  * The supplier's reminder to the agency, with its buying price: "Pay Amount INR 10,000 by 5 Jan to avoid auto
  * cancellation". Never for the customer. What is paid at the hotel is the guest's.
  */
-export const isPayReminder = (text) => /\bpay(?:ment|able)?\b/i.test(text) && /\bauto(?:matic(?:ally)?)?[\s-]*cancel|\bavoid\b.*\bcancel/i.test(text)
+export const isPayReminder = (text) => /\bpay(?:ment|able)?\b/i.test(text) && /\bauto(?:matic(?:ally)?)?[\s-]*cancel|\bcancel\w*\s+auto(?:matic(?:ally)?)?\b|\bavoid\b.*\bcancel/i.test(text)
   && !/\bat\s+(?:the\s+)?(?:hotel|property)\b/i.test(text);
 
 const norm = (s) => String(s).replace(/\s+/g, '').toUpperCase();
@@ -67,5 +70,5 @@ const CODE_FIELDS = /^(?:pnr|flight|eticket|first|last|confirmation_no)$/;
 export function notInSource(path, value, sourceText) {
   if (!CODE_FIELDS.test(String(path.at(-1))) || isBlank(value) || norm(sourceText ?? '').length < 50) return false;
   const text = norm(sourceText);
-  return listOf(value).some((v) => !text.includes(norm(v)));
+  return listOf(value).flatMap((v) => norm(v).split(',')).some((v) => !text.includes(v)); // "880101, 880102": each
 }

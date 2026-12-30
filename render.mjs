@@ -19,7 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { isPayReminder } from './app/ui/check.js';
+import { confirmationsOf, isPayReminder } from './app/ui/check.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DASH = '—';
@@ -481,15 +481,16 @@ function leadPerson(model) {
 function heroStrip(kind, model, job, profile, ctx) {
   const lead = personName(leadPerson(model));
   const cells = [[kind === 'HOTEL' ? 'Lead guest' : 'Lead passenger', lead ? `<b class="who${lead.length > 26 ? ' long' : ''}">${esc(lead)}</b>` : ctx.dash('Lead name', 'top strip')]];
-  const codes = (label, values, field) => cells.push([label, `<b class="ref${values.join(' ').length > 9 ? ' long' : ''}">${values.length ? values.map(code).join(' ') : ctx.dash(field, 'top strip')}</b>`]);
+  const codes = (label, values, field) => cells.push([label, `<b class="ref${values.join(' ').length > 9 ? ' long' : ''}">${values.length ? someOf(values) : ctx.dash(field, 'top strip')}</b>`]);
   if (model.air) codes('Airline PNR', model.air.pnrs, 'Airline PNR');
-  if (model.hotels) codes(kind === 'PKG' ? 'Hotel confirmation' : 'Confirmation no.', model.hotels.flatMap((h) => confirmations(h)), 'Hotel confirmation no.');
+  if (model.hotels) codes(kind === 'PKG' ? 'Hotel confirmation' : 'Confirmation no.', [...new Set(model.hotels.flatMap(confirmationsOf))], 'Hotel confirmation no.');
   if (!blank(job.request.booking_id)) cells.push([`${esc(profile.name)} booking ID`, `<b class="who">${code(job.request.booking_id)}</b>`]);
   else if (kind !== 'PKG') cells.push(['Booking status', `<b class="who">${model.overall.unknown ? ctx.dash('Booking status', 'top strip') : esc(model.overall.label)}</b>`]);
   return `<div class="hero keep">${cells.map(([label, value]) => `<div><small>${label}</small>${value}</div>`).join('')}</div>`;
 }
 
-const confirmations = (h) => (blank(h.confirmation_no) ? [] : String(h.confirmation_no).split(/,\s+/));
+/** Four numbers at most: "101, 102, 103 and 9 more". The others stand on the cards, or with their rooms. */
+const someOf = (values) => (values.length > 4 ? `${values.slice(0, 3).map(code).join(', ')} <small>and ${values.length - 3} more</small>` : values.map(code).join(', '));
 
 /** "Booked on Tue, 22 Dec 2026, 14:48": on the first card, unless the request leaves it out. */
 function bookedOn(job, ctx) {
@@ -688,6 +689,10 @@ function passengerSection(model, ctx) {
 
 // ---------------------------------------------------------------- hotels, in the same cards
 
+/** How many rooms a line stands for: "4 × Classic Room" is four. */
+const roomsIn = (r) => Number(/^(\d{1,2})\s*[x×]\s/i.exec(r?.type ?? '')?.[1] ?? 1);
+const roomCount = (h) => h._rooms.reduce((n, r) => n + roomsIn(r), 0);
+
 function mealText(r) {
   if (blank(r.meal_plan) && blank(r.meal_words)) return null;
   const plan = upper(r.meal_plan);
@@ -696,9 +701,11 @@ function mealText(r) {
   return words ? `${esc(plan)} – ${esc(words)}` : esc(plan);
 }
 
-function occupancy(r, ctx, where) {
+/** all: the voucher says only how many stay in all rooms together, which the card shows. */
+function occupancy(r, ctx, where, all) {
   const ages = list(r.children_ages);
   const kids = blank(r.children) ? ages.length : Number(r.children);
+  if (blank(r.adults) && !blank(all)) return '';
   const adults = blank(r.adults) ? `${ctx.dash('Adults', where)} Adults` : count(Number(r.adults), PAX_WORD.ADT);
   return kids ? `${adults}, ${count(kids, PAX_WORD.CHD)}${ages.length ? ` (${ages.map(age).join(', ')})` : ''}` : adults;
 }
@@ -710,11 +717,14 @@ function hotelSections(model, job, ctx) {
     const stars = Math.max(0, Math.min(7, Math.round(Number(h.stars) || 0)));
     const payMode = upper(h.payment?.mode);
     const booked = !model.air && hi === 0 ? bookedOn(job, ctx) : '';
-    const confs = many ? confirmations(h) : [];
+    // The strip has one hotel's numbers. More of them stand here, unless each is printed with its room.
+    const confs = confirmationsOf(h);
+    const byRoom = confs.length > 1 && h._rooms.some((r) => !blank(r.confirmation_no));
+    const numbers = many && byRoom ? someOf(confs) : many || (confs.length > 4 && !byRoom) ? confs.map(code).join(', ') : '';
     const head = cardHead(
       `<div class="badge">${icon('bed', GOLD_TEXT, 5)}</div>`,
       `${ctx.val(h.name, 'Hotel name', where)}${stars ? `<span class="stars">${icon('star', GOLD, 2.9).repeat(stars)}</span>` : ''}`,
-      [ctx.val(h.address, 'Hotel address', where), blank(h.landmark) ? '' : `Landmark: ${esc(h.landmark)}`, dotted([confs.length ? `Confirmation no. ${confs.map(code).join(', ')}` : '', booked])],
+      [ctx.val(h.address, 'Hotel address', where), blank(h.landmark) ? '' : `Landmark: ${esc(h.landmark)}`, dotted([numbers ? `Confirmation no. ${numbers}` : '', booked])],
       [statusPill(h._status), payMode === 'PREPAID' ? pill('Prepaid', 'green') : payMode === 'PAY_AT_HOTEL' ? pill('Pay at hotel', 'amber') : ''],
     );
     const end = (label, d, time, side) => `<div class="end ${side}">
@@ -728,17 +738,29 @@ function hotelSections(model, job, ctx) {
     if (!contact.length) ctx.omit(`Hotel phone and email (${where}: not in the source)`);
     const card = `<div class="card keep">${head}
       <div class="c-body">${end('Check-in', h._in, clock(h.checkin?.time), 'from')}
-        <div class="mid"><b>${nights}</b>${routeLine('moon')}${h._rooms.length ? `<small>${count(h._rooms.length, ['Room', 'Rooms'])}</small>` : ''}</div>
+        <div class="mid"><b>${nights}</b>${routeLine('moon')}${h._rooms.length ? `<small>${dotted([count(roomCount(h), ['Room', 'Rooms']), h._rooms.some((r) => blank(r.adults)) && !blank(h.people) ? esc(h.people) : ''])}</small>` : ''}</div>
         ${end('Check-out', h._out, clock(h.checkout?.time), 'to')}</div>
       ${contact.length ? `<div class="c-foot"><strong>Hotel contact</strong><span>${contact.join('<i></i>')}</span></div>` : ''}</div>`;
 
+    // Rows that stand for several rooms ("4 × Classic Room") say how many each; otherwise rooms have a number.
+    const grouped = h._rooms.some((r) => roomsIn(r) > 1);
+    const named = h._rooms.some((r) => list(r.guests).length);
     const rows = h._rooms.map((r, i) => {
       const w = `${where}, room ${i + 1}`;
+      const which = h._rooms.length < 2 || blank(r.type) || roomsIn(r) > 1 ? '' : grouped ? '1 × ' : `Room ${i + 1}: `;
       const guests = list(r.guests).map((g) => `<div class="t-name">${esc(personName(g))}${g?.lead ? ' <small>Lead guest</small>' : ''}</div>`).join('');
       if (blank(r.bed)) ctx.omit(`Bed type (${w}: not in the source)`);
+      // A voucher often names the lead guest only: the other rooms then show how many stay in them.
+      if (!guests && named) ctx.omit(`Guest names (${w}: not in the source)`);
+      const people = occupancy(r, ctx, w, h.people);
+      const under = people ? sub(people) : '';
       return [
-        `${guests || `<div class="t-name">${ctx.dash('Guest names', w)}</div>`}${sub(occupancy(r, ctx, w))}`,
-        `${line(`<b>${h._rooms.length > 1 ? `Room ${i + 1}: ` : ''}${ctx.val(r.type, 'Room type', w)}</b>`)}${blank(r.bed) ? '' : sub(esc(r.bed))}`,
+        guests ? `${guests}${under}` : `<div class="t-name">${(named && people) || ctx.dash('Guest names', w)}</div>${named ? '' : under}`,
+        [
+          line(`<b>${which}${ctx.val(r.type, 'Room type', w)}</b>`),
+          blank(r.bed) || upper(r.type).includes(upper(r.bed)) ? '' : sub(esc(r.bed)),
+          byRoom ? sub(`Confirmation no. ${blank(r.confirmation_no) ? ctx.dash('Confirmation no.', w) : code(r.confirmation_no)}`) : '',
+        ].join(''),
         line(mealText(r) ?? ctx.dash('Meal plan', w)),
       ];
     });
@@ -1132,7 +1154,7 @@ function buildDocument(job, profiles, ctx, opts) {
   // File name: <LASTNAME>_<PNR or ConfNo>_<AIR|HOTEL|PKG>_<travel date>.pdf
   const lead = leadPerson(model);
   const leadLast = typeof lead === 'string' ? lead.split(/[\s/]+/)[0] : lead?.last;
-  const ref = model.air ? model.air.pnrs[0] : model.hotels?.[0].confirmation_no;
+  const ref = model.air ? model.air.pnrs[0] : model.hotels && confirmationsOf(model.hotels[0])[0];
   const start = model.air ? model.air.segs[0]._dep : model.hotels?.[0]._in;
   const clean = (s) => upper(s).replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '') || 'NA';
   const title = opts.terms.some((t) => t.trim() && termPattern(t).test(String(job.document?.title))) ? '' : job.document?.title;
@@ -1158,7 +1180,7 @@ ${sections.join('\n')}
     model.air.pax.forEach((p) => list(p.eticket).forEach((t) => codes.push({ label: `Ticket no. (passenger ${p._n})`, value: String(t) })));
     model.air.segs.forEach((s) => !blank(s.flight) && codes.push({ label: 'Flight number', value: String(s.flight) }));
   }
-  (model.hotels ?? []).forEach((h) => confirmations(h).forEach((value) => codes.push({ label: `Confirmation no. (${h._label})`, value })));
+  (model.hotels ?? []).forEach((h) => confirmationsOf(h).forEach((value) => codes.push({ label: `Confirmation no. (${h._label})`, value })));
 
   return {
     html,
@@ -1188,8 +1210,14 @@ function plainText(html) {
     .replace(/\s+/g, ' ');
 }
 
-function blockedTerms(firewall, job) {
-  return [...list(firewall.blocked_terms), ...list(firewall.supplier_names), ...list(job._firewall)].map(String);
+/**
+ * What must never print. The agency's own phone number may: a supplier's voucher often carries it as the
+ * booker's, and the footer prints it.
+ */
+function blockedTerms(firewall, job, profiles) {
+  const phone = (v) => (/[A-Za-z]/.test(v ?? '') ? '' : String(v ?? '').replace(/\D/g, '').slice(-10));
+  const own = Object.values(profiles).flatMap((p) => [p?.phone, ...Object.values(p?.logos ?? {}).map((l) => l?.phone)]).map(phone).filter((d) => d.length === 10);
+  return [...list(firewall.blocked_terms), ...list(firewall.supplier_names), ...list(job._firewall).filter((t) => !own.includes(phone(t)))].map(String);
 }
 
 function termPattern(term) {
@@ -1499,7 +1527,7 @@ function reportData(job, doc, ctx, printed, verified) {
   const counts = [];
   if (m.air) counts.push(`${m.air.pax.length} passenger(s)`, `${m.air.segs.length} flight segment(s)`, `${m.air.journeys.length} journey(s)`);
   if (m.hotels) {
-    counts.push(`${m.hotels.length} hotel(s)`, `${m.hotels.reduce((s, h) => s + h._rooms.length, 0)} room(s)`);
+    counts.push(`${m.hotels.length} hotel(s)`, `${m.hotels.reduce((s, h) => s + roomCount(h), 0)} room(s)`);
     counts.push(`${m.hotels.map((h) => (h._nights === null ? '?' : h._nights)).join(' + ')} night(s)`);
   }
   const warnings = [...ctx.warnings, ...list(rep.ocr_doubts).map((x) => `OCR doubt: ${x}`), ...list(rep.notes)];
@@ -1589,7 +1617,7 @@ export async function renderJob(job, { out = path.join(ROOT, 'output'), verify =
   profiles ??= loadProfiles();
   const firewall = readJson(path.join(ROOT, 'config', 'firewall.json'), 'firewall');
   const ctx = new Ctx();
-  const terms = blockedTerms(firewall, job);
+  const terms = blockedTerms(firewall, job, profiles);
   const doc = buildDocument(job, profiles, ctx, { terms, names: [...list(firewall.supplier_names), ...list(job._firewall).filter((t) => /^[A-Za-z .-]+$/.test(t))].map(String) });
   firewallCheck(doc, terms);
   doc.firewallTerms = terms.length;

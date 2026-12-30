@@ -7,39 +7,42 @@
  * (null) for the person to fill in: it never guesses. Doubts are marked on the field.
  */
 import { readAir } from './air.js';
-import { readBookingDate, readFare, readStatus, supplierDetails } from './booking.js';
+import { printedIn, readBookingDate, readFare, readStatus, supplierDetails } from './booking.js';
 import { readDocument } from './document.js';
 import { readHotel } from './hotel.js';
 import { rowsFromPages, rowsFromText } from './layout.js';
+import { withoutTerms } from './own.js';
 import { datesIn, isoOf } from './values.js';
 
 const AMOUNTS = 'Read from a picture: check the amounts.';
 const DIGITS = 'Read from a picture: compare the digits.';
-const SOURCES = { pdf: 'the PDF', image: 'the screenshot', text: 'the text' };
+const SOURCES = { pdf: 'the PDF', image: 'a picture', text: 'the text' };
 
 /**
  * input: { pages: [{ boxes, ocr }], text }, either or both. supplierNames: config/firewall.json's list.
- * → { job, marks: { '["air","pnr"]': note }, text }. Without a booking in it, job.type is DOCUMENT and
- * job.document holds its own text; job.type is null when there is hardly any text.
+ * → { job, marks: { '["air","pnr"]': note }, text, by: what the hotel's number is }. Without a booking in it,
+ * job.type is DOCUMENT and job.document holds its own text; job.type is null when there is hardly any text.
  */
 export function read({ pages = [], text: typed = '' }, { supplierNames = [], source = 'pdf', today = new Date().toISOString().slice(0, 10) } = {}) {
-  const rows = [...rowsFromPages(pages), ...rowsFromText(typed, pages.length)];
+  const rowsOf = (options) => withoutTerms([...rowsFromPages(pages, options), ...rowsFromText(typed, pages.length, options)]);
+  const rows = rowsOf();
   const text = rows.map((r) => r.text).join('\n');
   const marks = {};
   const mark = (path, note) => (marks[JSON.stringify(path)] ??= note);
+  const notes = [];
 
   const { booked, issued } = readBookingDate(rows);
   // Dates printed without a year count from the booking date, else from the earliest full date printed,
   // else from today. The reader marks each of them.
   const ref = booked ?? issued ?? rows.flatMap((r) => datesIn(r.text)).map(isoOf).filter((d) => d > '2020').sort()[0] ?? today;
   const air = readAir(rows, ref, mark);
-  const hotel = readHotel(rows, ref, supplierNames, mark, { withFlights: Boolean(air) });
+  const { hotel = null, by = null } = readHotel(rows, ref, supplierNames, { mark, tell: (note) => notes.push(note), withFlights: Boolean(air) }) ?? {};
 
   const job = { type: null, booking_date: booked ?? issued, issued: null };
   if (air) Object.assign(job, { type: air.type, air: air.air });
   if (hotel) Object.assign(job, { type: air ? 'PACKAGE' : 'HOTEL', hotels: [hotel] });
   if (!job.type) {
-    const document = readDocument(rows);
+    const document = readDocument(rowsOf({ pairs: false }));
     if (document) Object.assign(job, { type: 'DOCUMENT', document });
   }
   const status = readStatus(rows);
@@ -52,6 +55,7 @@ export function read({ pages = [], text: typed = '' }, { supplierNames = [], sou
     const long = (v) => /\d{10}/.test(String(v).replace(/[\s-]/g, ''));
     (air?.air.passengers ?? []).forEach((p, i) => long(p.eticket) && mark(['air', 'passengers', i, 'eticket'], DIGITS));
     if (long(hotel?.confirmation_no)) mark(['hotels', 0, 'confirmation_no'], DIGITS);
+    (hotel?.rooms ?? []).forEach((r, i) => long(r.confirmation_no) && mark(['hotels', 0, 'rooms', i, 'confirmation_no'], DIGITS));
     // Or an amount. A total that its lines add up to is right.
     if (fare && !fare.lines.length) mark(['source_price', 'total'], AMOUNTS);
     if (hotel?.payment.pay_at_hotel.length) mark(['hotels', 0, 'payment', 'pay_at_hotel', 0, 'amount'], AMOUNTS);
@@ -59,16 +63,10 @@ export function read({ pages = [], text: typed = '' }, { supplierNames = [], sou
     for (const [at, said] of rules) for (const key of ['cancellation', 'change']) if (/\d,\d|₹|\bINR|\bRs/.test(said?.[key])) mark([...at, key], AMOUNTS);
   }
 
-  const printed = [
-    air?.air.pnr,
-    ...(air?.air.journeys ?? []).map((j) => j.pnr),
-    ...(air?.air.passengers ?? []).flatMap((p) => p.eticket ?? []),
-    ...(hotel ? [hotel.phone, hotel.email, ...String(hotel.confirmation_no ?? '').split(', ')] : []),
-  ];
-  const { found, removed } = supplierDetails(rows, supplierNames, printed);
+  const { found, removed } = supplierDetails(rows, supplierNames, printedIn(job));
   // TripBanao's name brands its vouchers, not BookNtravel's copy.
   if (/tripbanao/i.test(text)) found.push('TripBanao');
-  job._report = { detected_type: `Read automatically from ${SOURCES[source]}`, removed, ocr_doubts: [], notes: [] };
+  job._report = { detected_type: `Read automatically from ${SOURCES[source]}`, removed, ocr_doubts: [], notes };
   job._firewall = found;
-  return { job, marks, text };
+  return { job, marks, text, by };
 }

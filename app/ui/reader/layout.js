@@ -15,8 +15,11 @@ const clean = (s) => String(s ?? '')
 
 const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] ?? 0;
 
-/** pages: [{ boxes: [[x0, y0, x1, y1, word, confidence?], …], ocr? }, …], y from the top. */
-export function rowsFromPages(pages) {
+/**
+ * pages: [{ boxes: [[x0, y0, x1, y1, word, confidence?], …], ocr? }, …], y from the top. pairs: false keeps
+ * a line of several "label: value" as it is printed.
+ */
+export function rowsFromPages(pages, { pairs = true } = {}) {
   const rows = [];
   pages.forEach((page, p) => {
     const words = (page.boxes ?? [])
@@ -24,7 +27,7 @@ export function rowsFromPages(pages) {
       .filter((w) => w.t && w.x1 >= w.x0 && w.y1 > w.y0);
     // "1King Bed": recognition drops a narrow space after a digit.
     if (page.ocr) for (const w of words) w.t = w.t.replace(/^(\d)(?=[A-Z][a-z]{2})/, '$1 ');
-    // "Neera)": a "j" it takes for a bracket. The confidence says to look at it.
+    // "Sara)": a "j" it takes for a bracket. The confidence says to look at it.
     if (page.ocr) for (const w of words) if (/^[A-Z][a-z]+\)$/.test(w.t) && w.c < 90) Object.assign(w, { t: w.t.replace(')', 'j'), c: 0 });
     const lines = page.ocr ? inkLines(words) : fontLines(words);
     // Text recognition gives the ink's box, a PDF the font's box, which is taller: the gap between two
@@ -43,7 +46,8 @@ export function rowsFromPages(pages) {
           cell.x1 = Math.max(cell.x1, w.x1);
         } else cells.push({ x0: w.x0, x1: w.x1, words: [w] });
       }
-      const kept = page.ocr ? cells.map(withoutIcons).filter(Boolean) : cells;
+      const clear = page.ocr ? cells.map(withoutIcons).filter(Boolean) : cells;
+      const kept = pairs ? clear.flatMap(pairsIn) : clear;
       if (kept.length) rows.push(Object.assign(makeRow(p, h, joinTracked(kept, h)), { ocr: Boolean(page.ocr) }));
     }
   });
@@ -105,14 +109,45 @@ function withoutIcons(cell) {
   return words.length ? { x0: words[0].x0, x1: Math.max(...words.map((w) => w.x1)), words } : null;
 }
 
+// Where another "label: value" starts on a line that has one already. A code's label starts one anywhere.
+const CODE_LABEL = '(?:airline |hotel |booking )?(?:pnr|conf(?:irmation|\\.)?)(?: ?(?:no|number|code|id)\\.?)?';
+const LABELS = [
+  '(?:booking|reservation|voucher|e-?ticket|ticket) ?(?:id|no|number|ref(?:erence)?(?: ?(?:no|number))?|status|date)\\.?', 'status', '(?:booked|issued) on',
+  'check[ -]?(?:in|out)(?: ?(?:date|time))?', '(?:hotel|property)(?: ?name)?', '(?:lead |primary )?(?:guest|passenger|pax)s?(?: ?names?)?',
+  'room ?(?:type|category)', '(?:no\\.? of |number of )?(?:rooms|nights|adults|children|guests)', 'meals?(?: ?plan)?', 'address', 'phone', 'e-?mail',
+];
+const PAIR = new RegExp(`(?<=^| )${CODE_LABEL}(?= ?:)|(?<=:.* )(?:${LABELS.join('|')})(?= ?:)`, 'gi');
+
+/** "Status: CONFIRMED PNR: AB12CD" → a cell for each label with its value. */
+function pairsIn(cell) {
+  const starts = [];
+  let text = '';
+  for (const w of cell.words) {
+    if (text) text += ' ';
+    starts.push(text.length);
+    text += w.t;
+  }
+  const cuts = uniq([0, ...[...text.matchAll(PAIR)].map((m) => starts.indexOf(m.index)).filter((i) => i > 0)]);
+  if (cuts.length < 2) return [cell];
+  return cuts.map((from, i) => {
+    const words = cell.words.slice(from, cuts[i + 1]);
+    const last = words.at(-1);
+    if (i < cuts.length - 1) words[words.length - 1] = { ...last, t: last.t.replace(/(?<=.)[,;|]+$/, '') };
+    return { x0: words[0].x0, x1: Math.max(...words.map((w) => w.x1)), words };
+  });
+}
+
 /** Plain text → rows. Cells split at tabs or three spaces; a character counts as half a line's height. */
-export function rowsFromText(text, page = 0) {
+export function rowsFromText(text, page = 0, { pairs = true } = {}) {
   const rows = [];
-  clean(text).replace(/\r\n?/g, '\n').split('\n').forEach((line, i) => {
+  // Bold and italics of a chat message: "*Hotel:* Sea View".
+  const plain = clean(text).replace(/(?<![A-Za-z0-9])[*_~]+(?=\S)|(?<=[^\s\d])[*_~]+(?![A-Za-z0-9])/g, '');
+  plain.replace(/\r\n?/g, '\n').split('\n').forEach((line, i) => {
     const cells = [];
     for (const m of line.matchAll(/[^\t ]+(?: {1,2}[^\t ]+)*/g)) {
-      const x0 = m.index / 2;
-      cells.push({ x0, x1: x0 + m[0].length / 2, words: [{ x0, x1: x0 + m[0].length / 2, y0: i, y1: i + 1, t: m[0], c: 100 }] });
+      const words = [...m[0].matchAll(/\S+/g)].map((w) => ({ x0: (m.index + w.index) / 2, x1: (m.index + w.index + w[0].length) / 2, y0: i, y1: i + 1, t: w[0], c: 100 }));
+      const cell = { x0: words[0].x0, x1: words.at(-1).x1, words };
+      cells.push(...(pairs ? pairsIn(cell) : [cell]));
     }
     if (cells.length) rows.push(makeRow(page, 1, cells));
   });
@@ -187,9 +222,10 @@ export function inColumn(row, [x0, x1]) {
 
 /**
  * What a label could be naming, best guess first: the text after it in its cell, the cell to its right
- * (with that cell's wrapped lines), and the cells under it. { row, at, texts: [{ text, row, how, conf }] }
+ * (with that cell's wrapped lines), and the lines under it. { row, cell, texts: [{ text, parts, row, how, conf }] },
+ * parts: the text of each cell in it.
  */
-export function labelled(rows, label, { right = true, under = 3 } = {}) {
+export function labelled(rows, label, { right = true, under = 3, wrapped: most = 3 } = {}) {
   const out = [];
   rows.forEach((row, ri) => {
     for (const cell of row.cells) {
@@ -198,31 +234,32 @@ export function labelled(rows, label, { right = true, under = 3 } = {}) {
       const texts = [];
       const add = (cells, how, r = ri) => {
         const text = squash(cells.map((c) => c.t).join(' '));
-        if (text) texts.push({ text, how, row: r, conf: Math.min(100, ...cells.flatMap((c) => c.conf.map(([, , v]) => v))) });
+        if (text) texts.push({ text, parts: cells.map((c) => c.t), how, row: r, conf: Math.min(100, ...cells.flatMap((c) => c.conf.map(([, , v]) => v))) });
       };
       const rest = cell.t.slice(m.index + m[0].length).replace(/^[\s:#.\-–|]+/, '');
-      if (rest) texts.push({ text: rest, how: 'inline', row: ri, conf: confAt(row, cell.at + cell.t.length - rest.length, cell.at + cell.t.length) });
+      if (rest) texts.push({ text: rest, parts: [rest], how: 'inline', row: ri, conf: confAt(row, cell.at + cell.t.length - rest.length, cell.at + cell.t.length) });
       if (!rest || rest.length < 4) {
         const next = row.cells[row.cells.indexOf(cell) + 1];
         if (right && next) {
-          const wrapped = wrappedBelow(rows, ri, next, cell);
+          const wrapped = wrappedBelow(rows, ri, next, cell, most);
           add([next], 'right');
           if (wrapped.length) add([next, ...wrapped], 'wrapped');
         }
         if (right && !next) {
-          // The value's lines stand around the label: "Sy No.216 … / ADDRESS / Pandaravalli …".
+          // The value's lines stand around the label: "12 Sample Road … / ADDRESS / Testville …".
           const around = [ri - 1, ri + 1].flatMap((k) => (rows[k]?.p === row.p && Math.abs(rows[k].cy - row.cy) < 1.05 * row.h && rows[k].cells.length === 1 && rows[k].cells[0].x0 > cell.x1 ? rows[k].cells : []));
           if (around.length) add(around, 'around');
         }
         const column = columnOf(row, cell);
         const found = [];
         let bottom = row.y1;
-        for (let k = ri + 1; k < rows.length && found.length < under; k += 1) {
+        for (let k = ri + 1, lines = 0; k < rows.length && lines < under; k += 1) {
           const r = rows[k];
           if (r.p !== row.p || r.y0 - bottom > 4.5 * Math.max(row.h, r.h)) break;
           const cells = inColumn(r, column);
           if (!cells.length) continue;
           bottom = r.y1;
+          lines += 1;
           found.push(...cells);
           add(found, 'under', k);
         }
@@ -234,10 +271,10 @@ export function labelled(rows, label, { right = true, under = 3 } = {}) {
 }
 
 /** The lines a value goes on to: under it, at the same place, with nothing beside them on the label's side. */
-function wrappedBelow(rows, ri, cell, label) {
+function wrappedBelow(rows, ri, cell, label, most) {
   const out = [];
   let last = cell;
-  for (let k = ri + 1; k < rows.length && out.length < 3; k += 1) {
+  for (let k = ri + 1; k < rows.length && out.length < most; k += 1) {
     const r = rows[k];
     const c = r.cells[0];
     if (r.p !== rows[ri].p || c.y0 - last.y1 > 0.5 * last.h || Math.abs(c.x0 - cell.x0) > 0.6 * cell.h || c.x0 <= label.x1) break;
@@ -247,7 +284,7 @@ function wrappedBelow(rows, ri, cell, label) {
   return out;
 }
 
-/** The first value a label names that take() accepts: { value, row, conf, how } or null. */
+/** The first value a label names that take() accepts: { value, row, conf, how, label } or null. */
 export function findValue(rows, label, take, options) {
   return findValues(rows, label, take, options)[0] ?? null;
 }
@@ -259,7 +296,7 @@ export function findValues(rows, label, take, options) {
     for (const t of place.texts) {
       const value = take(t.text, t);
       if (!blank(value)) {
-        out.push({ value, row: t.row, conf: t.conf, how: t.how });
+        out.push({ value, row: t.row, conf: t.conf, how: t.how, label: place.cell });
         break;
       }
     }
@@ -269,8 +306,9 @@ export function findValues(rows, label, take, options) {
 
 /**
  * Tables: a row whose cells are known headings, and the records under it. kinds: [[kind, regex], …].
- * A record is a group of lines close together; its text is read column by column.
- * [{ row, kinds: Set, records: [{ first, last, rows: [k…], cells: { kind: [cell…] } }] }]
+ * A record is a group of lines close together; its text is read column by column. A table that fills its
+ * page goes on over the next one. heads: how many cells of the heading row are headings.
+ * [{ row, heads, kinds: Set, spans: { kind: [x0, x1, closed] }, records: [{ rows: [k…], cells: { kind: [cell…] } }] }]
  */
 export function tablesIn(rows, kinds, need) {
   const kindOf = (t) => kinds.find(([, re]) => re.test(t.replace(/[:*]+$/, '').trim()))?.[0];
@@ -280,31 +318,46 @@ export function tablesIn(rows, kinds, need) {
   rows.forEach((row, ri) => {
     const cols = headings[ri];
     if (!cols.some((c) => c.kind === need) || (!isHeader(ri) && !/name/i.test(cols.find((c) => c.kind === need).cell.t))) return;
-    const columns = cols.map((c) => ({ kind: c.kind, span: columnOf(row, c.cell) }));
+    const spanIn = (r, cell) => [...columnOf(r, cell), cell !== r.cells.at(-1)]; // closed: another heading stands right of it
+    const columns = cols.map((c) => ({ kind: c.kind, span: spanIn(row, c.cell) }));
     // A heading of two lines ("Baggage / (Check-in | Cabin)") stands a little above or below the others.
     for (const k of [ri - 1, ri + 1]) {
       if (!rows[k] || rows[k].p !== row.p || Math.abs(rows[k].cy - row.cy) > 1.2 * row.h || isHeader(k)) continue;
       for (const h of headings[k]) {
         if (columns.some((c) => c.kind === h.kind)) continue;
-        for (const c of columns) if (c.span[0] < h.cell.x0) c.span[1] = Math.min(c.span[1], h.cell.x0 - 1);
-        columns.push({ kind: h.kind, span: columnOf(rows[k], h.cell) });
+        for (const c of columns) if (c.span[0] < h.cell.x0 && c.span[1] >= h.cell.x0) c.span = [c.span[0], h.cell.x0 - 1, true];
+        columns.push({ kind: h.kind, span: spanIn(rows[k], h.cell) });
       }
     }
     const records = [];
-    let bottom = row.y1;
-    for (let k = ri + 1; k < rows.length; k += 1) {
-      const r = rows[k];
-      const main = columns.find((c) => c.kind === need).span;
-      if (r.p !== row.p || isHeader(k) || headings[k].some((h) => h.kind === need && inColumn(r, main).includes(h.cell))) break;
-      const gap = r.y0 - bottom;
-      if (gap > (records.length ? 3.3 : 4.5) * r.h) break;
-      // A line that runs across the columns is text after the table.
-      if (r.cells.some((c) => columns.some((o) => c.x0 < o.span[0] - r.h && c.x1 > o.span[0] + 3 * r.h))) break;
+    const main = columns.find((c) => c.kind === need).span;
+    const cellsOf = (r) => {
       const cells = {};
       for (const c of columns) {
         const hit = inColumn(r, c.span);
         if (hit.length) (cells[c.kind] ??= []).push(...hit);
       }
+      return cells;
+    };
+    const heading = (k) => isHeader(k) || headings[k].some((h) => h.kind === need && inColumn(rows[k], main).includes(h.cell));
+    // A line that runs across the columns is text after the table.
+    const across = (r) => r.cells.some((c) => columns.some((o) => c.x0 < o.span[0] - r.h && c.x1 > o.span[0] + 3 * r.h));
+    let { p, y1: bottom } = row;
+    for (let k = ri + 1; k < rows.length; k += 1) {
+      if (rows[k].p !== p || rows[k].y0 - bottom > (records.length ? 3.3 : 4.5) * rows[k].h || across(rows[k])) {
+        // Over the page's end: nothing but a footer stood under it, and the next page starts with a record.
+        const next = rows.findIndex((r, i) => i >= k && r.p > p);
+        if (!records.length || next < 0 || next - k > 3 || rows[k].ocr) break;
+        const first = rows.findIndex((r, i) => i >= next && i < next + 8 && r.p === rows[next].p && (heading(i) || (!across(r) && need in cellsOf(r) && Object.keys(cellsOf(r)).length > 1)));
+        if (first < 0) break;
+        k = first;
+        p = rows[k].p;
+        bottom = rows[k].y0 - 1.5 * rows[k].h;
+      }
+      const r = rows[k];
+      if (heading(k)) break;
+      const gap = r.y0 - bottom;
+      const cells = cellsOf(r);
       if (Object.keys(cells).length) {
         const rec = records[records.length - 1];
         if (rec && gap <= 0.9 * r.h) {
@@ -314,12 +367,31 @@ export function tablesIn(rows, kinds, need) {
       }
       bottom = Math.max(bottom, r.y1);
     }
-    out.push({ row: ri, kinds: new Set(columns.map((c) => c.kind)), records });
+    out.push({ row: ri, heads: cols.length, kinds: new Set(columns.map((c) => c.kind)), spans: Object.fromEntries(columns.map((c) => [c.kind, c.span])), records });
   });
   return out;
 }
 
 export const cellText = (cells) => squash((cells ?? []).map((c) => c.t).join(' '));
+
+/** A line that stops in the middle: "Floating Cottage with" / "Balcony", "(16:00 to" / "18:00)". */
+export const unfinished = (t) => /(?:[,&/(+-]|\b(?:with|and|or|of|in|to|for|the|by|at|on|plus))$/i.test(t) || t.split('(').length > t.split(')').length;
+
+/**
+ * The lines of a column's cells, each as one text, with the lines one goes on to: it stops in the middle,
+ * or the next word had no room left in the column (span, as tablesIn gives it).
+ */
+export function linesOf(cells, [, right, closed] = []) {
+  const out = [];
+  for (const c of cells ?? []) {
+    const last = out.at(-1);
+    const word = ((c.x1 - c.x0) * c.t.split(' ')[0].length) / c.t.length;
+    const full = last && closed && last.x1 + word + 0.3 * c.h > right - 0.5 * c.h;
+    if (last && (Math.abs(last.y1 - c.y1) < 0.4 * c.h || full || unfinished(last.t) || /^[a-z(]/.test(c.t))) Object.assign(last, { t: squash(`${last.t} ${c.t}`), y1: c.y1, x1: c.x1 });
+    else out.push({ t: c.t, y1: c.y1, x1: c.x1 });
+  }
+  return out.map((l) => l.t);
+}
 
 /** Running text: the cells joined into paragraphs, column by column, with wrapped lines put together. */
 export function paragraphs(rows) {

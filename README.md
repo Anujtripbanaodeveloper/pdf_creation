@@ -21,7 +21,7 @@ There are three ways to use it:
    - screenshots and photos are read in the browser with [Tesseract](https://github.com/naptha/tesseract.js)
      (open source), so the picture never leaves the PC;
    - PDFs are read by free readers of this project, and deleted right after;
-   - several screenshots of one ticket make one booking.
+   - several screenshots of one ticket make one booking; several bookings go on one copy, or get one each.
 
    No paid or outside service reads the tickets.
 2. **Check.** The filled-in form stands beside the ticket. Red fields are needed, yellow ones are worth

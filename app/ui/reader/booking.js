@@ -1,4 +1,5 @@
 // What flights and hotels share: the status, when it was booked, the fare, and the supplier's own details.
+import { confirmationsOf } from '../check.js';
 import { blank, findValue, findValues, labelled, uniq } from './layout.js';
 import { amountIn, datesIn, isoOf, timesIn } from './values.js';
 
@@ -83,24 +84,34 @@ export function readFare(rows) {
 
 // ---------------------------------------------------------------- what must never print
 
-const SUPPLIER_ID = /\b(?:booking\s*(?:id|no\.?|number|ref(?:erence)?(?:\s*(?:no\.?|number|id))?)|trip\s*id|itinerary\s*(?:id|no\.?|number)|order\s*(?:id|no\.?)|transaction\s*(?:id|no\.?)|voucher\s*(?:no\.?|number))(?![a-z])/i;
+const SUPPLIER_ID = /\b(?:booking\s*(?:ids?|nos?\.?|numbers?|ref(?:erence)?(?:\s*(?:nos?\.?|numbers?|ids?))?)|trip\s*ids?|itinerary\s*(?:id|no\.?|number)|order\s*(?:id|no\.?)|transaction\s*(?:id|no\.?)|voucher\s*(?:nos?\.?|numbers?))(?![a-z])/i;
 const HELP = /\b(?:customer\s+(?:care|support|service)|help\s?line|support|call\s+(?:us|centre|center))\b/i;
 const PHONE = /(?:\(?\+\d{1,3}\)?[\s-]?)?\d[\d\s-]{6,}\d/g;
 
+/** The codes a copy shows, and the hotel's own phone and email: none of these may be blocked as a supplier's. */
+export const printedIn = (job) => [
+  job.air?.pnr,
+  ...(job.air?.journeys ?? []).map((j) => j.pnr),
+  ...(job.air?.passengers ?? []).flatMap((p) => p.eticket ?? []),
+  ...(job.hotels ?? []).flatMap((h) => [h.phone, h.email, ...confirmationsOf(h)]),
+].filter((v) => !blank(v));
+
+const letters = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+/** True for a number that the copy prints itself. A longer one around it ("NH9712…" around "9712…") is not. */
+export const isPrinted = (value, printed) => printed.some((p) => letters(p).includes(letters(value)));
+
 /**
  * The supplier's booking IDs, emails and help lines found in the document: the renderer refuses to
- * print them. printed: the values the copy does show (the PNR, the hotel's own phone), never blocked.
+ * print them. printed: the values the copy does show, never blocked.
  */
 export function supplierDetails(rows, supplierNames, printed) {
-  const letters = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
   const names = supplierNames.map(letters).filter((n) => n.length >= 3);
   const isSupplier = (t) => names.some((n) => letters(t).includes(n));
-  const shown = printed.filter((v) => !blank(v)).map(letters);
   const found = [];
   const removed = [];
   const add = (value, what) => {
     const v = value.trim();
-    if (letters(v).length < 5 || found.includes(v) || shown.some((s) => s.includes(letters(v)) || letters(v).includes(s))) return;
+    if (letters(v).length < 5 || found.includes(v) || isPrinted(v, printed)) return;
     found.push(v);
     removed.push(what);
   };

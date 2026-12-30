@@ -55,6 +55,11 @@ The user's rules are in the master prompt, imported here:
   on a voucher is for the agency and holds its buying price. `isPayReminder()` (`app/ui/check.js`)
   finds such a line: the reader leaves it out and marks the status ("check that it is paid"), and
   render.mjs refuses to print it from any booking or document.
+- **Hotel confirmation numbers** (user, 29 Dec 2026: it "missed to secure the confirmation number"; it
+  must read several). Every number prints: one for the whole stay, or each room's own under its room.
+  When a voucher shows no number of the hotel, the voucher or booking number prints in its place without
+  the supplier's letters (NH9712345678 → 9712345678), as on the agency's own vouchers; the form with
+  letters stays in `_firewall`, and the REPORT says so. Never with flights in the file.
 - **Any PDF in, our layout out** (user, 22 Dec 2026: "whatever pdf you get you only need to change the
   layout"). A ticket read completely skips step 2 and opens on step 3; doubts show there as one line.
   Step 2 opens only when a copy cannot be made without a field.
@@ -136,6 +141,16 @@ Keep it this simple: no new panels, no notes that need no action, no option that
   the page loads again. The name under Made by stays.
 - The CSP is strict: no inline styles or scripts in `app/ui`.
 
+### Several files at once
+
+- `readItems()` (source.js) returns a list of bookings, sorted by `reader/several.js` (`bookingsIn()`).
+  Joined without asking: screenshots of one ticket, vouchers for the rooms of one stay, tickets under one
+  PNR. The same booking twice counts once. A PDF of several vouchers is split by page.
+- Bookings that could share a copy: the page asks "One copy for both" or "A copy for each". Those that
+  could not (other people on the flights) get one each. The others wait in `state.waiting`, with one line
+  under the header; logo, booking date and price kind stay for the next one, amounts and contact do not.
+- A file pasted before the copy is made asks "Add it" or "New booking". "+ Add another file" adds it.
+
 ### Reading tickets (free, no AI service)
 
 The Claude API reader was removed (user, Dec 2026). Never send a ticket to an outside service.
@@ -158,6 +173,11 @@ The Claude API reader was removed (user, Dec 2026). Never send a ticket to an ou
   tables from words; `values.js` knows dates, times, names, codes and amounts; `air.js`,
   `hotel.js` and `booking.js` find the booking; `index.js` puts the job together.
   - It never guesses: what it does not find stays null, and doubts are marks on the field.
+  - `rooms.js` reads the rooms of a voucher, over as many pages as they take, each with its number.
+  - Several "label: value" pairs on one line are split into cells (`pairsIn()` in layout.js); a document
+    keeps its lines as printed.
+  - `builtin.py` sends the words of every PDF (20 pages at most), and reads a CONFIRMED stamp or stars
+    that are pictures (`WORD_PICTURES`).
   - `own.js` reads our own flight copies (and the user's sample) when they are uploaded again.
   - `receipt.js` reads the airlines' own "Electronic ticket itinerary / receipt" (Air India), from a
     PDF or a screenshot. The airport codes come from its fare calculation line.
@@ -172,10 +192,10 @@ The Claude API reader was removed (user, Dec 2026). Never send a ticket to an ou
     The issuing agent and its IATA number go to `_firewall`. A fare covered by images is left out.
   - `aix.py`: Air India Express itinerary. The first names come from "Dear …,". The booker's
     phone and email go to `_firewall`.
-  - `cleartrip_hotel.py`: its voucher number (CT_…) and Trip ID are Cleartrip's, so they go to
-    `_firewall` and the copy has no confirmation number. The year comes from "Issued on". Page
+  - `cleartrip_hotel.py`: its voucher number (CT_…) prints without letters; the full code and Trip ID go to
+    `_firewall`. The year comes from "Issued on". Page
     2's rules print word for word, less any point that names Cleartrip or speaks as it.
-  - `tripbanao_hotel.py`: booking reference, Trip ID and the name TripBanao go to `_firewall`. Its own
+  - `tripbanao_hotel.py`: the booking reference prints without letters; its full form, Trip ID and the name TripBanao go to `_firewall`. Its own
     "Cancellation, changes and refunds" section is left off; the room's CANCELLATION TERMS print.
   - `common.py` holds the shared helpers. Airline logos are saved to `assets/airlines/<code>.png` on
     the PC and sent inline on the website.
@@ -338,7 +358,7 @@ PACKAGE), `hotels` (HOTEL and PACKAGE), `source_price` (SOURCE only), `_report`,
     {`code`, `city`, `airport`, `terminal`}, `dep`/`arr` (local times), `duration`, `stops`, `via`,
     `cabin`, `rbd`, `fare_basis`, `fare_brand`, `baggage` {`checkin`, `cabin`}, `status`,
     `airline_logo` (optional path).
-- `hotels[]`: `confirmation_no`, `status`, `name`, `stars`, `address`, `phone`, `email`, `landmark`,
+- `hotels[]`: `confirmation_no` (of the whole stay; several joined with ", "; null when each room has its own in `rooms[].confirmation_no`), `people` (such as "8 adults", only when the rooms do not say), `status`, `name`, `stars`, `address`, `phone`, `email`, `landmark`,
   `checkin`/`checkout` {`date`, `time`}, `nights` (as the source states; the renderer recomputes and
   warns on a mismatch), `rooms` [{`type`, `bed`, `meal_plan` (EP/CP/MAP/AP…), `meal_words`, `adults`,
   `children_ages`, `guests` [{`title`, `first`, `last`, `lead`}]}], `inclusions`, `special_requests`,

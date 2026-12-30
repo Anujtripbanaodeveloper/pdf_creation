@@ -221,6 +221,16 @@ def occupancy(text):
     return (int(m.group(1)), int(m.group(2) or 0)) if m else None
 
 
+def plain_number(code, what):
+    """(number, note) where a voucher has no hotel confirmation number: the supplier's own number without
+    the letters in front of it (CT_1234567890 -> 1234567890), as the agency prints it. The general reader does the
+    same (confirmationOf in app/ui/reader/hotel.js). (None, note) when the code is of another kind."""
+    m = re.fullmatch(r"[A-Z]{0,4}[_-]?(\d{6,})", str(code or ""))
+    if not m:
+        return None, "The voucher shows no hotel confirmation number. Type it under Confirmation no. if you have it."
+    return m.group(1), f"The voucher shows no hotel confirmation number: the {what} is printed in its place, without the supplier's letters."
+
+
 ID_RULE = re.compile(r"\b(?:ID|identification|identity|photo|passports?|visas?|couples?|residents?|nationals?|nationality)\b", re.I)
 SUPPLIER_VOICE = re.compile(r"\b(?:[Ww]e|us|[Oo]ur|ours|[Oo]urselves)\b")
 NO_SHOW = re.compile(r"\bno[- ]show\b|\bdon'?t show up\b|\bdo not show up\b|\bfail(?:s|ed)? to (?:show|arrive)\b", re.I)

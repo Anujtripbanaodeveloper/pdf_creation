@@ -110,6 +110,7 @@ small { font-size: 12.5px; }
 
 .bar { padding: 9px 20px; background: #e8f2f9; text-align: center; }
 .bar.bad { background: var(--need-back); color: var(--need); }
+.bar .link + .link { margin-left: 16px; }
 
 main { max-width: 1640px; margin: 0 auto; padding: 22px 20px 0; }
 .narrow { max-width: 720px; margin: 0 auto; padding-top: 3vh; text-align: center; }
@@ -275,6 +276,7 @@ dialog.wide { width: min(860px, calc(100vw - 32px)); }
 dialog::backdrop { background: rgb(12 32 48 / 42%); }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .dialog-head h2 { margin: 0; font-size: 18px; }
+#askText { white-space: pre-line; }
 .dialog-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 dialog .hint { margin: 10px 0; }
 .raw { height: 56vh; font: 13px/1.5 Consolas, monospace; white-space: pre; }

@@ -10,6 +10,7 @@ export const state = {
   text: null, // the supplier file's own text, to check typed codes against (null for pictures)
   saved: '', // the booking and options as last read or printed: anything else is unsaved work
   result: null, // the copy made last
+  waiting: [], // bookings that came in together with this one, each to get its own copy after it
 };
 
 export const isAdmin = () => !WEB || state.status?.user?.role === 'admin';

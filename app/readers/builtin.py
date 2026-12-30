@@ -1,10 +1,12 @@
-"""Reads a supplier's PDF: the readers for the layouts this project knows, and the words of any other.
+"""Reads a supplier's PDF: the readers for the layouts this project knows, and the words of every file.
 
     python -I app/readers/builtin.py <ticket.pdf> [--logos assets/airlines | --inline-logos]
 
-Prints {"text": "...", "job": {...}} when a reader knows the layout, or {"text": "...", "job": null,
-"pages": [...]} with every word and its place, for the general reader in the page (app/ui/reader/).
-"barcodes" holds the airline's barcodes, as pictures. A scan has no text: its pages come as pictures, under "images", for text recognition in the page.
+Prints {"text": "...", "job": {...} or null, "pages": [...], "barcodes": [...]}. The job comes from a
+reader that knows the layout. "pages" holds every word with its place, for the general reader in the
+page (app/ui/reader/), which reads all other files, and a known one together with another file.
+"barcodes" are the airline's, as pictures. A scan has no text: its pages come as pictures, under
+"images", for text recognition in the page.
 
 Each reader knows one layout from real samples and refuses anything unexpected; the general reader
 then reads the file. To add a layout: write a module with NAME, detect(text) and
@@ -13,6 +15,7 @@ read(path, logos_dir, inline_logos) -> job, and add it to READERS.
 
 import argparse
 import base64
+import hashlib
 import io
 import json
 import logging
@@ -54,8 +57,33 @@ def pdf_text(path):
     return "\n".join(pages).replace("\r\n", "\n").replace("\r", "\n").replace("\x02", "-").replace("\ufffe", "-").replace("\x00", "")
 
 
-MAX_LAYOUT_PAGES = 6
+MAX_LAYOUT_PAGES = 20  # several vouchers can be in one file
 MAX_SCAN_PAGES = 3
+
+# Some vouchers draw a word as a picture: MakeMyTrip's and Goibibo's "CONFIRMED" stamp, and the hotel's
+# stars. Known by size and by the sha1 of their own data, so no other picture is taken for one.
+WORD_PICTURES = {
+    (208, 152): {"a2c5a3d81e24": "CONFIRMED"},
+    (24, 22): {"370a218ce3a4": "\u2605", "6f8b5c0eddcc": "\u2606"},  # a black star, an empty one
+    (32, 32): {"48730b995b97": "\u2605"},
+}
+
+
+def picture_words(page, h):
+    """The words drawn as pictures on the visible page (MakeMyTrip puts its whole long page on every sheet)."""
+    words = []
+    for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=6):
+        try:
+            known = WORD_PICTURES.get(tuple(obj.get_px_size()))
+            word = known and known.get(hashlib.sha1(obj.get_data(decode_simple=True)).hexdigest()[:12])
+        except pypdfium2.PdfiumError:
+            continue
+        left, bottom, right, top = obj.get_bounds()
+        middle = h - (top + bottom) / 2
+        if word and 0 <= middle <= h:
+            half = min(4, (top - bottom) / 2)  # a stamp is as tall as five lines: its word is one of them
+            words.append([left, middle - half, right, middle + half, word])
+    return words
 
 
 def pdf_layout(path, max_pages=MAX_LAYOUT_PAGES):
@@ -96,6 +124,7 @@ def pdf_layout(path, max_pages=MAX_LAYOUT_PAGES):
                 else:
                     cur = [left, y0, right, y1, ch]
                     words.append(cur)
+            words += picture_words(page, h)
             pages.append({"w": round(w, 1), "h": round(h, 1), "boxes": [[*(round(v, 1) for v in b[:4]), b[4]] for b in words]})
     finally:
         doc.close()
@@ -188,9 +217,7 @@ def read_pdf(path, logos_dir=None, inline_logos=False):
     text = pdf_text(path)
     if len(text.strip()) < 20:
         return {"text": "", "job": None, "images": page_images(path)}
-    job = known_job(path, text, logos_dir, inline_logos)
-    answer = {"text": text, "job": job, "barcodes": barcodes(path)}
-    return answer if job else {**answer, "pages": pdf_layout(path)}
+    return {"text": text, "job": known_job(path, text, logos_dir, inline_logos), "barcodes": barcodes(path), "pages": pdf_layout(path)}
 
 
 def main():

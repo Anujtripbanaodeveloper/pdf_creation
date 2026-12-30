@@ -1,11 +1,23 @@
-// Our own flight copy (the format of render.mjs, and the ticket it was measured from), pasted or uploaded
-// again. Its small headings are letter-spaced, so a PDF gives them as "AIRLINEPNR" or "PA SSE N G E R".
+// Our own copy (the format of render.mjs, and the ticket it was measured from), pasted or uploaded again.
+// Its small headings are letter-spaced, so a PDF gives them as "AIRLINEPNR" or "PA SSE N G E R".
 import { AIRPORTS } from './airports.js';
 import { squash } from './layout.js';
 import { datesIn, flightsIn, isoOf, namesIn, passengerType, timesIn } from './values.js';
 
 const key = (t) => t.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
 const none = (t) => (!t || /^(?:—|-|N\/A)$/.test(t) ? null : t);
+
+/** Our own hotel copy without the company's terms: they are no rules of the hotel, and the new copy prints them again. */
+export function withoutTerms(rows) {
+  if (!rows.some((r) => ['LEADGUEST', 'CONFIRMATIONNO'].every((title) => r.cells.some((c) => key(c.t) === title)))) return rows;
+  let isTerm = false;
+  return rows.filter((r) => {
+    const title = key(r.text);
+    if (/^IMPORTANTINFORMATION/.test(title)) isTerm = true;
+    else if (/^(?:HOTELPOLICY|RULESOFTHISTICKET)$/.test(title)) isTerm = false;
+    return !isTerm;
+  });
+}
 
 function readCard(rows, start, end) {
   const block = rows.slice(start, end);
