@@ -1373,6 +1373,22 @@ async function evaluate(send, expression) {
 /** True in a Vercel or AWS Lambda function, where the browser is @sparticuz/chromium. */
 const serverless = () => process.platform === 'linux' && Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) && !process.env.PDF_BROWSER;
 
+let unpacking = null;
+
+/**
+ * Where @sparticuz/chromium is, unpacked once for all requests of this function. Its own
+ * executablePath() answers as soon as the file exists, even half written, and starting that fails
+ * with ETXTBSY: a copy asked for while the function was still waking up was lost.
+ */
+function unpackChromium(chromium) {
+  unpacking ??= chromium.executablePath().catch((error) => {
+    unpacking = null;
+    fs.rmSync(path.join(os.tmpdir(), 'chromium'), { force: true }); // never leave half a browser for the next try
+    throw error;
+  });
+  return unpacking;
+}
+
 /** The browser to print with and its flags: Edge or Chrome on a PC, @sparticuz/chromium on the server. */
 async function browserLaunch() {
   // Since Edge 159 (Dec 2026), Edge on Windows starts a second copy of itself and the first one exits
@@ -1382,7 +1398,7 @@ async function browserLaunch() {
   chromium.setGraphicsMode = false; // no WebGL needed: skips unpacking SwiftShader
   // The page is our own HTML with data: URIs only, so web security stays on.
   const args = chromium.args.filter((a) => !['--disable-web-security', '--allow-running-insecure-content'].includes(a));
-  return { exe: await chromium.executablePath(), args };
+  return { exe: await unpackChromium(chromium), args };
 }
 
 /** On the website: unpacks Chromium before the first copy is asked for (GET /api/render?warm). */
